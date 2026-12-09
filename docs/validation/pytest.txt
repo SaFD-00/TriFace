@@ -1,0 +1,14 @@
+........................................................................ [ 81%]
+................                                                         [100%]
+=============================== warnings summary ===============================
+tests/test_core.py::test_invalid_diffusion_grid_is_rejected_before_forward[dpmpp2m-50-50-linspace-DPM\\+\\+ timestep grid]
+tests/test_core.py::test_invalid_diffusion_grid_is_rejected_before_forward[dpmpp2m-50-50-linspace-DPM\\+\\+ timestep grid]
+tests/test_core.py::test_dpmpp_executes_each_validated_timestep_once[25]
+tests/test_core.py::test_dpmpp_executes_each_validated_timestep_once[25]
+tests/test_core.py::test_dpmpp_executes_each_validated_timestep_once[50]
+tests/test_core.py::test_dpmpp_executes_each_validated_timestep_once[50]
+  /tmp/triface-review-validation.FMeYfE/diffusers/schedulers/scheduling_dpmsolver_multistep.py:402: DeprecationWarning: __array__ implementation doesn't accept a copy keyword, so passing copy=False failed. __array__ must implement 'dtype' and 'copy' keyword arguments. To learn more, see the migration guide https://numpy.org/devdocs/numpy_2_0_migration_guide.html#adapting-to-changes-in-the-copy-keyword
+    sigmas = np.array(((1 - self.alphas_cumprod) / self.alphas_cumprod) ** 0.5)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+88 passed, 6 warnings in 23.50s

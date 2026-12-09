@@ -1,0 +1,9 @@
+extends: ../flow.yaml
+seed: 20261201
+run_name: final_q4
+precision: bf16
+device: cuda:0
+training:
+  steps: 400000
+sampling:
+  spacing: quadratic_noise

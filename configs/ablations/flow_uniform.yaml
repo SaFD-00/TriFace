@@ -1,0 +1,4 @@
+extends: ../flow.yaml
+run_name: flow_uniform
+flow:
+  time_distribution: uniform

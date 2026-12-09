@@ -1,0 +1,6 @@
+extends: ../diffusion.yaml
+seed: 20261201
+precision: bf16
+device: cuda:0
+diffusion:
+  min_snr_gamma: null

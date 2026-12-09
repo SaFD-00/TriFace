@@ -1,0 +1,19 @@
+{
+  "python": "3.12.13",
+  "platform": "Linux-6.8.0-149-generic-x86_64-with-glibc2.39",
+  "versions": {
+    "torch": "2.8.0+cu128",
+    "numpy": "2.2.6",
+    "diffusers": "0.35.1",
+    "clean-fid": "0.1.35",
+    "Pillow": "12.2.0",
+    "tensorboard": "2.21.0"
+  },
+  "cuda_available": true,
+  "device": "cuda:0",
+  "gpu": "NVIDIA GeForce RTX 5090",
+  "gpu_capability": [
+    12,
+    0
+  ]
+}

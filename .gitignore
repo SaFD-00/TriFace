@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+artifacts/
+/.claude/
+/submissions/**
+!/submissions/**/
+!/submissions/**/.gitkeep
+!/submissions/README.md

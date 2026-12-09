@@ -1,0 +1,48 @@
+{
+  "environment": {
+    "python": "3.12.16",
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "versions": {
+      "torch": "2.15.0+cpu",
+      "numpy": "2.3.5",
+      "diffusers": "0.35.1",
+      "clean-fid": "0.1.35",
+      "Pillow": "13.0.0",
+      "tensorboard": "2.22.0"
+    },
+    "cuda_available": false,
+    "device": "cpu",
+    "gpu": null,
+    "gpu_capability": null
+  },
+  "models": [
+    {
+      "model": "vae",
+      "parameters": 46901840,
+      "cap": 50000000,
+      "nfe": 1,
+      "effective_batch": 128,
+      "config": "configs/vae.yaml",
+      "empirical_fid": null
+    },
+    {
+      "model": "diffusion",
+      "parameters": 64110416,
+      "cap": 80000000,
+      "nfe": 50,
+      "effective_batch": 256,
+      "config": "configs/diffusion.yaml",
+      "empirical_fid": null
+    },
+    {
+      "model": "flow",
+      "parameters": 48248384,
+      "cap": 50000000,
+      "nfe": 50,
+      "effective_batch": 256,
+      "config": "configs/flow.yaml",
+      "empirical_fid": null
+    }
+  ],
+  "quality_claim": "No empirical FID measurement in this audit"
+}

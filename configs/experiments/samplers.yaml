@@ -1,0 +1,29 @@
+# APPROVED sampler-only recipe contract; parent IDs must be bound to verified checkpoint SHA at plan sealing.
+schema_version: 1
+suite_id: samplers
+purpose: dev
+strategy: sampler_only
+max_train_trials: 0
+# Replace null with the sealed parent plan path from E1/E2 and selected trial IDs.
+parent_plan: null
+parents:
+  diffusion: D00
+  flow: F00
+evaluation:
+  count: 2000
+  seeds: [314159]
+  weights: ema
+  batch_size: 16
+  backend: local_clean_fid
+  reference: artifacts/ffhq_flux_dev/validation_clean_fid.npz
+  fid_batch_size: 32
+  fid_workers: 4
+trials:
+  - {id: SD00, parent: diffusion, sampling: {sampler: ddim, steps: 50, spacing: leading}}
+  - {id: SD01, parent: diffusion, sampling: {sampler: dpmpp2m, steps: 50, spacing: linspace}}
+  - {id: SD02, parent: diffusion, sampling: {sampler: ddim, steps: 25, spacing: leading}}
+  - {id: SD03, parent: diffusion, sampling: {sampler: dpmpp2m, steps: 25, spacing: linspace}}
+  - {id: SF00, parent: flow, sampling: {sampler: heun, steps: 25}}
+  - {id: SF01, parent: flow, sampling: {sampler: euler, steps: 50}}
+  - {id: SF02, parent: flow, sampling: {sampler: heun, steps: 12}}
+  - {id: SF03, parent: flow, sampling: {sampler: euler, steps: 24}}

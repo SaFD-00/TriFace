@@ -1,0 +1,4 @@
+extends: ../diffusion.yaml
+run_name: diffusion_dropout010
+model:
+  dropout: 0.1

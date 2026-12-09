@@ -1,0 +1,21 @@
+extends: base.yaml
+model:
+  name: vae
+  channels: [160, 320, 640]
+  z_channels: 32                # 32 x 4 x 4 = 512 Gaussian dimensions
+  blocks: 2
+  heads: 8
+vae:
+  beta: 0.05                   # applies to KL_sum; see documented reduction
+  beta_start: 0.0
+  kl_warmup_steps: 20000
+training:
+  steps: 100000
+  micro_batch: 32
+  accumulation: 4              # effective batch=128
+  lr: 0.0002
+  lr_schedule: cosine
+  ema_decay: 0.999
+sampling:
+  sampler: vae
+  steps: 1

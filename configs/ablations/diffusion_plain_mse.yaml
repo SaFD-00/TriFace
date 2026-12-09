@@ -1,0 +1,4 @@
+extends: ../diffusion.yaml
+run_name: diffusion_plain_mse
+diffusion:
+  min_snr_gamma: null

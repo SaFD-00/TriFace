@@ -1,0 +1,4 @@
+extends: ../vae.yaml
+run_name: vae_beta010
+vae:
+  beta: 0.1

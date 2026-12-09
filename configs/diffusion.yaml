@@ -1,0 +1,13 @@
+extends: base.yaml
+model:
+  name: diffusion
+  channels: [160, 320, 480]
+  blocks: 2
+  heads: 8
+  attention_resolutions: [8, 4]
+  dropout: 0.0
+diffusion:
+  timesteps: 1000
+  schedule: cosine
+  cosine_s: 0.008
+  min_snr_gamma: 5.0            # epsilon weight=min(SNR,gamma)/SNR; null -> plain MSE

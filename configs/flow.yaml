@@ -1,0 +1,15 @@
+extends: base.yaml
+model:
+  name: flow
+  dim: 512
+  depth: 10
+  heads: 8
+  patch_size: 2                # 64 latent tokens; chosen, not a universal handout mandate
+  mlp_ratio: 4
+flow:
+  time_distribution: logit_normal
+  logit_mean: 0.0
+  logit_std: 1.0
+sampling:
+  sampler: heun
+  steps: 25                    # TWO model evaluations/step = 50 NFE

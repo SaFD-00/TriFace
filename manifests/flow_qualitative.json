@@ -1,0 +1,74 @@
+{
+  "complete": true,
+  "purpose": "qualitative",
+  "model": "flow",
+  "count": 20,
+  "seed": 271828,
+  "checkpoint": "submissions/checkpoints/flow/final_q4/final.pt",
+  "checkpoint_sha256": "132944e1a644f7d9fe18d8cb537012ffb5e48c8a38861a8a450a4cff5fe07972",
+  "sampling": {
+    "sampler": "heun",
+    "steps": 25,
+    "spacing": "quadratic_noise",
+    "seed": 314159,
+    "qualitative_seed": 271828,
+    "batch_size": 16,
+    "weights": "ema"
+  },
+  "expected_nfe": 50,
+  "train_count": 60000,
+  "cache_fingerprint": "a2db997fb720ab0e3677ca0fac03cfe6912f0d9dbf44d11218037f804e9985f1",
+  "ae_identity": {
+    "model_id": "diffusers/FLUX.1-vae",
+    "revision": "c7628b9ba6c70ff093547d67f5ea12f52ed8ae10",
+    "config_sha256": "bc1e208f414a315365fbecf426838f43b87c9d5c051219e0968a56e2644b2998",
+    "weights_sha256": "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3"
+  },
+  "run_id": "c26a5d2d80d54eae85f404259f80e5de",
+  "checkpoint_step": 400000,
+  "environment": {
+    "python": "3.12.13",
+    "platform": "Linux-6.8.0-151-generic-x86_64-with-glibc2.39",
+    "versions": {
+      "torch": "2.8.0+cu128",
+      "numpy": "2.2.6",
+      "diffusers": "0.35.1",
+      "clean-fid": "0.1.35",
+      "Pillow": "12.2.0",
+      "tensorboard": "2.21.0"
+    },
+    "cuda_available": true,
+    "device": "cuda:0",
+    "gpu": "NVIDIA GeForce RTX 5090",
+    "gpu_capability": [
+      12,
+      0
+    ]
+  },
+  "precision_used": "torch.bfloat16",
+  "output": "submissions/qualitative/flow",
+  "image_sha256": {
+    "00000.png": "59583ae07eb3b2322aa597b1a9e4de7ada0cf63607df6d38fd6c4fb395e24c3f",
+    "00001.png": "8427d09727ea8c197c3f76ee66ab3cd3f53dc20f743cd81014b9fd24e7b810ce",
+    "00002.png": "1694e2d77563a036f5ea346aacbd714a23ff61504eebeeb14c1144a2db2ba192",
+    "00003.png": "060bd4cd6e0632f93e0b403feb1b9ca45ad70ce0f664c49f6fd53f3c1e143ecf",
+    "00004.png": "f5f1bc1fc92e3846ea2a2b5091b74e73a0e97950634dbd85ebfd9a25b76b4dc7",
+    "00005.png": "c967072c506c04c65985e89bba7cd9eef1bde0e827cc799efa614b13a847acf4",
+    "00006.png": "1cf522293d2fd01404f870ea8da1d08c17ec75432e958ac5dd37231616b6ec3b",
+    "00007.png": "ff367da41f1d9f0057e2dad88413253225f9590c86432077078082c309556b71",
+    "00008.png": "5e723c67109f4892713b21d0551787366fc6f23b1d0f89646c2a584386ea9b4d",
+    "00009.png": "2ecd07d0b2f25a0a0595f5df4055429dc02c99eb856ec3df3c008bb91b9cbf79",
+    "00010.png": "d283e4420c53b290ac5546d86f019ec364403c2234416c95e01261a176b5c156",
+    "00011.png": "95f2aa62458275d9f96b42edad6d14f9f57bce0a8d857d1bde75f717172e8bef",
+    "00012.png": "e64ad9efcdb8b33f8b9a4831dec1a11248e4f863944efbbb8b2d2a38cdcd4219",
+    "00013.png": "1e051b39ac95deffe39133815eabbd3b420fe5d726de8f450ba2960680b59032",
+    "00014.png": "975d8a0f64c7a02baff70a3e2aea0f8a1b2709ae0c60045b9e5ee374894cdb64",
+    "00015.png": "e1e924fe6c3bc23d6d9ee636f7ebd0c1d7b41cf3ccebfc59137e8a70e34d364d",
+    "00016.png": "3390d2b064f4867e22610b284360856896203e137991629e340c3b3792ac3204",
+    "00017.png": "81a9bcdb90f92f34f27a744d48ae1680de7af94eb34590872773908823339df0",
+    "00018.png": "2eeee0df85ca751acccc11b387b9ed0e0d41f760139f26f8589022ed9826a453",
+    "00019.png": "f6bbed119eb93e3c8596f08cc51d6ae912fc357442ea44af9376c655354a7c76"
+  },
+  "actual_nfe": 50,
+  "generation_seconds": 0.9215733800083399
+}

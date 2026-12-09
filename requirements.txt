@@ -1,0 +1,19 @@
+# Install a CUDA-compatible torch/torchvision pair from pytorch.org first.
+# Frozen AE and optional DPM++ scheduler API baseline (not a full environment lock).
+torch>=2.4,<3
+torchvision>=0.19
+filelock>=3
+numpy>=1.26,<3
+Pillow>=10
+PyYAML>=6
+tqdm>=4.66
+safetensors>=0.4
+diffusers==0.35.1
+accelerate>=0.34
+huggingface-hub>=0.34,<1
+clean-fid==0.1.35
+scipy>=1.11,<1.17
+tensorboard>=2.17
+matplotlib>=3.8
+pypdf>=5,<8
+pytest>=8

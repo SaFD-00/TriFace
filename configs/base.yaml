@@ -1,0 +1,45 @@
+# TriFace defaults for controlled comparisons. See docs/RESEARCH_NOTES.md for their rationale.
+seed: 20261130
+device: cuda
+run_name: final
+precision: auto                 # BF16 on supported CUDA; FP16+GradScaler otherwise
+data:
+  root: artifacts/inputs/ffhq/thumbnails128x128
+  cache_dir: artifacts/ffhq_flux_raw
+  validation_count: 0           # final run uses all 60k; dev preset holds out 2000
+  split_seed: 271828
+  cache_flips: true             # flip RGB, then re-encode; NEVER simply flip latent
+  encode_batch: 16
+  workers: 4
+ae:
+  model_id: diffusers/FLUX.1-vae # linked on page 5 of .claude/references/project_final.pdf
+  revision: c7628b9ba6c70ff093547d67f5ea12f52ed8ae10
+  local_path: artifacts/inputs/flux_vae # pinned config and safetensors only
+  posterior: mode               # deterministic raw encode; documented design choice
+  use_slicing: true
+training:
+  steps: 200000                 # optimizer updates, not microbatches
+  micro_batch: 32
+  accumulation: 8               # effective batch=256 on one GPU
+  lr: 0.0001
+  betas: [0.9, 0.999]
+  weight_decay: 0.0
+  warmup_steps: 1000            # engineering adaptation; DiT originally no warmup
+  lr_schedule: constant
+  min_lr_ratio: 0.1
+  grad_clip: 1.0
+  ema_decay: 0.9999
+  ema_warmup: true              # min(target, (1+update)/(10+update))
+  log_every: 100
+  save_every: 5000
+  keep_every: 25000            # keep periodic EMA snapshots; last.pt still refreshes every 5k
+  validate_every: 5000
+  validation_batches: 16
+sampling:
+  sampler: ddim
+  steps: 50
+  spacing: leading             # standard DDIM: 980,960,...,0 for T=1000,S=50
+  seed: 314159
+  qualitative_seed: 271828
+  batch_size: 16
+  weights: ema

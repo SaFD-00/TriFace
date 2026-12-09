@@ -1,0 +1,9 @@
+extends: diffusion.yaml
+run_name: dev_diffusion
+data:
+  cache_dir: artifacts/ffhq_flux_dev
+  validation_count: 2000
+training:
+  steps: 20000
+  save_every: 5000
+  validate_every: 1000

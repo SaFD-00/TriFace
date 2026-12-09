@@ -1,0 +1,11 @@
+extends: vae.yaml
+run_name: dev_vae
+data:
+  cache_dir: artifacts/ffhq_flux_dev
+  validation_count: 2000
+training:
+  steps: 20000
+  save_every: 5000
+  validate_every: 1000
+vae:
+  kl_warmup_steps: 5000

@@ -1,0 +1,10 @@
+extends: ../vae.yaml
+seed: 20261201
+run_name: final_spatial8
+precision: bf16
+device: cuda:0
+model:
+  z_channels: 32
+  z_resolution: 8
+vae:
+  beta: 0.5

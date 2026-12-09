@@ -1,0 +1,66 @@
+# Validation schema and experiment controls. Presets own all default values.
+schema_version: 1
+default_source: 'configs/{base,vae,diffusion,flow,dev_*}.yaml'
+fields:
+  seed: {type: int, min: 0, max: 4294967295, cost: K2}
+  device: {type: device, cost: K0}
+  run_name: {type: component, cost: K0}
+  precision: {type: str, choices: [auto, bf16, fp16, fp32], cost: K2}
+  data.root: {type: path, cost: K0}
+  data.cache_dir: {type: path, cost: K0}
+  data.validation_count: {type: int, min: 0, max: 59999, cost: LOCK}
+  data.split_seed: {type: int, min: 0, max: 4294967295, cost: LOCK}
+  data.cache_flips: {type: bool, cost: K4}
+  data.encode_batch: {type: int, min: 1, cost: K0}
+  data.workers: {type: int, min: 0, cost: K0}
+  ae.model_id: {type: str, cost: LOCK}
+  ae.revision: {type: str, cost: LOCK}
+  ae.local_path: {type: path, nullable: true, cost: K0}
+  ae.posterior: {type: str, choices: [mode], cost: LOCK}
+  ae.use_slicing: {type: bool, cost: K0}
+  training.steps: {type: int, min: 1, cost: K2}
+  training.micro_batch: {type: int, min: 1, candidates: [8, 16, 32], cost: K2}
+  training.accumulation: {type: int, min: 1, cost: K2}
+  training.lr: {type: real, gt: 0, candidates: [0.00005, 0.0001, 0.0002], cost: K2}
+  training.betas: {type: real_list, length: 2, min: 0, lt: 1, cost: K2}
+  training.weight_decay: {type: real, min: 0, candidates: [0, 0.0001, 0.01], cost: K2}
+  training.warmup_steps: {type: int, min: 0, candidates: [500, 1000, 2000], cost: K2}
+  training.lr_schedule: {type: str, choices: [constant, cosine], cost: K2}
+  training.min_lr_ratio: {type: real, gt: 0, max: 1, cost: K2}
+  training.grad_clip: {type: real, gt: 0, candidates: [0.5, 1, 2], cost: K2}
+  training.ema_decay: {type: real, min: 0, lt: 1, candidates: [0.999, 0.9995, 0.9999], cost: K2}
+  training.ema_warmup: {type: bool, cost: K2}
+  training.log_every: {type: int, min: 1, cost: K0}
+  training.save_every: {type: int, min: 1, cost: K0}
+  training.keep_every: {type: int, min: 1, cost: K0}
+  training.validate_every: {type: int, min: 1, cost: K0}
+  training.validation_batches: {type: int, min: 1, cost: K0}
+  sampling.sampler: {type: str, choices: [vae, ddim, dpmpp2m, euler, heun], cost: K1}
+  sampling.steps: {type: int, min: 1, max: 50, cost: K1}
+  sampling.spacing: {type: str, choices: [leading, linspace, quadratic_noise], cost: K1}
+  sampling.seed: {type: int, candidates: [314159, 414159], cost: K1}
+  sampling.qualitative_seed: {type: int, cost: K1}
+  sampling.batch_size: {type: int, min: 1, candidates: [8, 16, 32], cost: K0}
+  sampling.weights: {type: str, choices: [ema, raw], cost: K1}
+  model.name: {type: str, choices: [vae, diffusion, flow], cost: LOCK}
+  model.channels: {type: int_list, min: 1, models: [vae, diffusion], cost: K3}
+  model.blocks: {type: int, min: 1, models: [vae, diffusion], candidates: [1, 2, 3], cost: K3}
+  model.heads: {type: int, min: 1, candidates: [4, 8, 16], cost: K3}
+  model.z_channels: {type: int, min: 1, models: [vae], candidates: [16, 32, 64], cost: K3}
+  model.z_resolution: {type: int, choices: [4, 8], models: [vae], optional: true, cost: K3}
+  model.attention_resolutions: {type: int_list, min: 1, models: [diffusion], cost: K3}
+  model.dropout: {type: real, min: 0, lt: 1, models: [diffusion], candidates: [0.0, 0.1], cost: K2}
+  model.dim: {type: int, min: 1, models: [flow], candidates: [384, 512], cost: K3}
+  model.depth: {type: int, min: 1, models: [flow], candidates: [8, 10, 12, 18], cost: K3}
+  model.patch_size: {type: int, min: 1, models: [flow], candidates: [1, 2, 4], cost: K3}
+  model.mlp_ratio: {type: int, min: 1, models: [flow], candidates: [2, 3, 4], cost: K3}
+  vae.beta: {type: real, min: 0, models: [vae], candidates: [0.02, 0.05, 0.10, 0.20], cost: K2}
+  vae.beta_start: {type: real, min: 0, models: [vae], cost: K2}
+  vae.kl_warmup_steps: {type: int, min: 0, models: [vae], cost: K2}
+  diffusion.min_snr_gamma: {type: real, gt: 0, nullable: true, models: [diffusion], candidates: [null, 1, 5, 10], cost: K2}
+  diffusion.schedule: {type: str, choices: [linear, cosine], models: [diffusion], cost: K2}
+  diffusion.cosine_s: {type: real, min: 0, models: [diffusion], cost: K2}
+  diffusion.timesteps: {type: int, min: 1, models: [diffusion], cost: K2}
+  flow.time_distribution: {type: str, choices: [uniform, logit_normal], models: [flow], cost: K2}
+  flow.logit_mean: {type: real, models: [flow], candidates: [-0.5, 0, 0.5], cost: K2}
+  flow.logit_std: {type: real, gt: 0, models: [flow], candidates: [0.75, 1, 1.5, 2], cost: K2}

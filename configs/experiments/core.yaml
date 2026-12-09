@@ -1,0 +1,50 @@
+# APPROVED recipe contract v1; current product CLI does not consume this suite until M2/M3 implementation.
+schema_version: 1
+suite_id: core
+purpose: dev
+strategy: explicit
+max_train_trials: 7
+training_seeds: [20261130]
+evaluation:
+  count: 2000
+  seeds: [314159]
+  weights: ema
+  batch_size: 16
+  backend: local_clean_fid
+  reference: artifacts/ffhq_flux_dev/validation_clean_fid.npz
+  fid_batch_size: 32
+  fid_workers: 4
+fixed:
+  training.steps: 20000
+  training.save_every: 5000
+  training.keep_every: 5000
+  training.validate_every: 1000
+trials:
+  - id: V00
+    base: configs/dev_vae.yaml
+    overrides: {vae.beta: 0.05}
+    sampling: {sampler: vae, steps: 1}
+  - id: V01
+    base: configs/dev_vae.yaml
+    overrides: {vae.beta: 0.02}
+    sampling: {sampler: vae, steps: 1}
+  - id: V02
+    base: configs/dev_vae.yaml
+    overrides: {vae.beta: 0.10}
+    sampling: {sampler: vae, steps: 1}
+  - id: D00
+    base: configs/dev_diffusion.yaml
+    overrides: {diffusion.min_snr_gamma: 5.0}
+    sampling: {sampler: ddim, steps: 50, spacing: leading}
+  - id: D01
+    base: configs/dev_diffusion.yaml
+    overrides: {diffusion.min_snr_gamma: null}
+    sampling: {sampler: ddim, steps: 50, spacing: leading}
+  - id: F00
+    base: configs/dev_flow.yaml
+    overrides: {flow.time_distribution: logit_normal}
+    sampling: {sampler: heun, steps: 25}
+  - id: F01
+    base: configs/dev_flow.yaml
+    overrides: {flow.time_distribution: uniform}
+    sampling: {sampler: heun, steps: 25}

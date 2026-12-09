@@ -1,0 +1,74 @@
+[
+  {
+    "script": "scripts/audit_config.py",
+    "exit_code": 0,
+    "usage": "usage: audit_config.py [-h] [--config CONFIG [CONFIG ...]] [--out OUT]",
+    "stderr": ""
+  },
+  {
+    "script": "scripts/build_submission.py",
+    "exit_code": 0,
+    "usage": "usage: build_submission.py [-h] --student-id STUDENT_ID --report REPORT",
+    "stderr": ""
+  },
+  {
+    "script": "scripts/check_autoencoder.py",
+    "exit_code": 0,
+    "usage": "usage: check_autoencoder.py [-h] [--config CONFIG] [--set SET]",
+    "stderr": ""
+  },
+  {
+    "script": "scripts/diagnostics.py",
+    "exit_code": 0,
+    "usage": "usage: diagnostics.py [-h] --checkpoint CHECKPOINT [--device DEVICE]",
+    "stderr": ""
+  },
+  {
+    "script": "scripts/evaluate_fid.py",
+    "exit_code": 0,
+    "usage": "usage: evaluate_fid.py [-h] --generated GENERATED --stats STATS",
+    "stderr": ""
+  },
+  {
+    "script": "scripts/make_dev_reference.py",
+    "exit_code": 0,
+    "usage": "usage: make_dev_reference.py [-h] --config CONFIG [--set SET]",
+    "stderr": ""
+  },
+  {
+    "script": "scripts/prepare_latents.py",
+    "exit_code": 0,
+    "usage": "usage: prepare_latents.py [-h] [--config CONFIG] [--set SET]",
+    "stderr": ""
+  },
+  {
+    "script": "scripts/sample.py",
+    "exit_code": 0,
+    "usage": "usage: sample.py [-h] --checkpoint CHECKPOINT",
+    "stderr": ""
+  },
+  {
+    "script": "scripts/train.py",
+    "exit_code": 0,
+    "usage": "usage: train.py [-h] --config CONFIG [--set SET] [--resume RESUME]",
+    "stderr": ""
+  },
+  {
+    "script": "scripts/train_diffusion.py",
+    "exit_code": 0,
+    "usage": "usage: train_diffusion.py [-h] [--config CONFIG] [--set SET] [--resume RESUME]",
+    "stderr": ""
+  },
+  {
+    "script": "scripts/train_flow.py",
+    "exit_code": 0,
+    "usage": "usage: train_flow.py [-h] [--config CONFIG] [--set SET] [--resume RESUME]",
+    "stderr": ""
+  },
+  {
+    "script": "scripts/train_vae.py",
+    "exit_code": 0,
+    "usage": "usage: train_vae.py [-h] [--config CONFIG] [--set SET] [--resume RESUME]",
+    "stderr": ""
+  }
+]

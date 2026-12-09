@@ -1,0 +1,5 @@
+extends: ../flow.yaml
+run_name: flow_euler50
+sampling:
+  sampler: euler
+  steps: 50

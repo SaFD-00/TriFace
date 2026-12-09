@@ -1,0 +1,4 @@
+extends: ../vae.yaml
+run_name: vae_z16
+model:
+  z_channels: 16

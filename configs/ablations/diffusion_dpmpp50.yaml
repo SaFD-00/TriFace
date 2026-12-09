@@ -1,0 +1,5 @@
+extends: ../diffusion.yaml
+run_name: diffusion_dpmpp50
+sampling:
+  sampler: dpmpp2m
+  steps: 50

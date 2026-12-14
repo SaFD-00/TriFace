@@ -281,7 +281,7 @@ def test_checkpoint_diagnostics_reject_wrong_provenance_or_weight_profile(tmp_pa
 
 def test_diagnostic_cli_path_rejects_nonzero_gpu(tmp_path, monkeypatch):
     checkpoint, root, cache_dir = _verified_checkpoint_fixture(tmp_path, monkeypatch)
-    with pytest.raises(ValueError, match="GPU 0"):
+    with pytest.raises(ValueError, match="single visible GPU"):
         diagnose_checkpoint(checkpoint, cache_dir=cache_dir, device="cuda:1", seed=5, count=3,
                             chunk_size=2, root=root, out="artifacts/dev/rejected.json")
 
@@ -293,7 +293,7 @@ def test_cuda_diagnostic_checks_physical_gpu_mask_before_device_or_cache(monkeyp
     checkpoint, root, cache_dir = _verified_checkpoint_fixture(tmp_path, monkeypatch)
 
     def reject_mask():
-        raise ValueError("physical GPU 0 mask mismatch")
+        raise ValueError("physical GPU mask mismatch")
 
     monkeypatch.setattr(experiments, "experiment_environment", reject_mask)
     monkeypatch.setattr(diagnostics, "get_device", lambda *_: pytest.fail("device initialized before mask check"))

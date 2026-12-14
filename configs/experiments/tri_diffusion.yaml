@@ -1,0 +1,33 @@
+# TriFace development screening. Trial 00 is the matched control.
+schema_version: 1
+suite_id: tri_diffusion_20261213
+purpose: dev
+strategy: explicit
+comparison: updates
+tag: quality
+max_train_trials: 2
+training_seeds: [20261213]
+evaluation:
+  count: 2000
+  seeds: [514159, 614159]
+  weights: ema
+  batch_size: 16
+  backend: local_clean_fid
+  reference: artifacts/ffhq_flux_dev/validation_clean_fid.npz
+  fid_batch_size: 32
+  fid_workers: 4
+fixed:
+  training.steps: 20000
+  training.save_every: 5000
+  training.keep_every: 5000
+  training.validate_every: 1000
+  diffusion.min_snr_gamma: null
+trials:
+  - id: D00
+    base: configs/dev_diffusion.yaml
+    overrides: {model.attention_resolutions: [8, 4]}
+    sampling: {sampler: ddim, steps: 50, spacing: leading}
+  - id: D01
+    base: configs/dev_diffusion.yaml
+    overrides: {model.attention_resolutions: [16, 8, 4]}
+    sampling: {sampler: ddim, steps: 50, spacing: leading}

@@ -1,0 +1,4 @@
+extends: vae.yaml
+run_name: tri_v01_20261214
+vae:
+  beta: 0.35

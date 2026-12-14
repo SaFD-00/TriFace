@@ -109,7 +109,8 @@ def _result_row(plan, trial, result):
             'group': group if within_time else None,
             'group_description': f"{result['model']} · {mode} · {result['actual_nfe']} NFE",
             'evaluation_seeds': seeds, 'seed': result['seed'], 'count': result['count'], 'fid': score,
-            'sampler': result['effective_sampling']['sampler'], 'nfe': result['actual_nfe'],
+            'sampler': result['effective_sampling']['sampler'],
+            'spacing': result['effective_sampling'].get('spacing'), 'nfe': result['actual_nfe'],
             'seconds_per_image': seconds / result['count'], 'training_hours': training / 3600,
             'updates': result['updates'], 'parameters': result['parameters'],
             'peak_allocated_bytes': result['peak_gpu_bytes'], 'checkpoint_sha256': result['checkpoint_sha256'],
@@ -180,7 +181,7 @@ def export_report(rows, out):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=False)
     columns = ('trial', 'family', 'status', 'comparison', 'group', 'seed', 'count', 'fid',
-               'sampler', 'nfe', 'seconds_per_image', 'training_hours', 'updates', 'parameters',
+               'sampler', 'spacing', 'nfe', 'seconds_per_image', 'training_hours', 'updates', 'parameters',
                'peak_allocated_bytes', 'checkpoint_sha256', 'reference_sha256', 'error')
     with (out / 'results.csv').open('x', newline='', encoding='utf-8') as stream:
         writer = csv.DictWriter(stream, columns, extrasaction='ignore')
@@ -195,11 +196,11 @@ def export_report(rows, out):
     for group, members in comparison_groups(rows).items():
         description = members[0]['group_description']
         lines.extend([f'## {description} ({group})', '',
-                      '| Trial | State | Seed | Count | FID | NFE | s/image | Train h |',
-                      '|---|---|---|---|---|---|---|---|'])
+                      '| Trial | State | Seed | Count | FID | Spacing | NFE | s/image | Train h |',
+                      '|---|---|---|---|---|---|---|---|---|'])
         for member in members:
             display = {key: ('—' if member.get(key) is None else member[key]) for key in columns}
-            lines.append('| {trial} | {status} | {seed} | {count} | {fid} | {nfe} | {seconds_per_image} | {training_hours} |'.format(**display))
+            lines.append('| {trial} | {status} | {seed} | {count} | {fid} | {spacing} | {nfe} | {seconds_per_image} | {training_hours} |'.format(**display))
         lines.append('')
         summaries = paired_means(members)
         for row in summaries:

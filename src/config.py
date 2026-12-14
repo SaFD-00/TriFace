@@ -168,10 +168,11 @@ def apply_overrides(cfg, overrides):
         sampling = result['sampling']
         if not supports_explicit_spacing(sampling['sampler'], sampling['spacing']):
             raise ValueError('Explicit sampling.spacing is incompatible with the selected sampler')
-    elif overrides.get('sampling.sampler') == 'euler' and cfg['sampling'].get('spacing') == 'quadratic_noise':
-        from .sampling import effective_sampling
+    elif overrides.get('sampling.sampler') == 'euler':
+        from .sampling import effective_sampling, supports_explicit_spacing
 
-        result['sampling']['spacing'] = effective_sampling(cfg, {'sampler': 'euler'})['spacing']
+        if supports_explicit_spacing('heun', cfg['sampling'].get('spacing')):
+            result['sampling']['spacing'] = effective_sampling(cfg, {'sampler': 'euler'})['spacing']
     return result
 
 

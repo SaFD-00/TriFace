@@ -1,0 +1,38 @@
+# TriFace development screening. Trial 00 is the matched control.
+schema_version: 1
+suite_id: tri_flow_20261213
+purpose: dev
+strategy: explicit
+comparison: updates
+tag: quality
+max_train_trials: 3
+training_seeds: [20261213]
+evaluation:
+  count: 2000
+  seeds: [514159, 614159]
+  weights: ema
+  batch_size: 16
+  backend: local_clean_fid
+  reference: artifacts/ffhq_flux_dev/validation_clean_fid.npz
+  fid_batch_size: 32
+  fid_workers: 4
+fixed:
+  training.steps: 20000
+  training.save_every: 5000
+  training.keep_every: 5000
+  training.validate_every: 1000
+  flow.time_distribution: logit_normal
+  flow.logit_std: 1.0
+trials:
+  - id: F00
+    base: configs/dev_flow.yaml
+    overrides: {flow.logit_mean: 0.0}
+    sampling: {sampler: heun, steps: 25, spacing: quadratic_noise}
+  - id: F01
+    base: configs/dev_flow.yaml
+    overrides: {flow.logit_mean: -0.5}
+    sampling: {sampler: heun, steps: 25, spacing: quadratic_noise}
+  - id: F02
+    base: configs/dev_flow.yaml
+    overrides: {flow.logit_mean: 0.5}
+    sampling: {sampler: heun, steps: 25, spacing: quadratic_noise}

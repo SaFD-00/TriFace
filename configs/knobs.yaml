@@ -37,7 +37,8 @@ fields:
   training.validation_batches: {type: int, min: 1, cost: K0}
   sampling.sampler: {type: str, choices: [vae, ddim, dpmpp2m, euler, heun], cost: K1}
   sampling.steps: {type: int, min: 1, max: 50, cost: K1}
-  sampling.spacing: {type: str, choices: [leading, linspace, quadratic_noise], cost: K1}
+  sampling.spacing: {type: str, choices: [leading, linspace, quadratic_noise,
+    power_ddim_085, power_ddim_115, power_heun_150, power_heun_250], cost: K1}
   sampling.seed: {type: int, candidates: [314159, 414159], cost: K1}
   sampling.qualitative_seed: {type: int, cost: K1}
   sampling.batch_size: {type: int, min: 1, candidates: [8, 16, 32], cost: K0}

@@ -1,0 +1,40 @@
+# TriFace development screening. Trial 00 is the matched control.
+schema_version: 1
+suite_id: tri_vae_20261213
+purpose: dev
+strategy: explicit
+comparison: updates
+tag: quality
+max_train_trials: 3
+training_seeds: [20261213]
+evaluation:
+  count: 2000
+  seeds: [514159, 614159]
+  weights: ema
+  batch_size: 16
+  backend: local_clean_fid
+  reference: artifacts/ffhq_flux_dev/validation_clean_fid.npz
+  fid_batch_size: 32
+  fid_workers: 4
+fixed:
+  training.steps: 20000
+  training.save_every: 5000
+  training.keep_every: 5000
+  training.validate_every: 1000
+  model.z_channels: 32
+  model.z_resolution: 8
+  vae.beta_start: 0.0
+  vae.kl_warmup_steps: 5000
+trials:
+  - id: V00
+    base: configs/experiments/tri_vae8_base.yaml
+    overrides: {vae.beta: 0.50}
+    sampling: {sampler: vae, steps: 1}
+  - id: V01
+    base: configs/experiments/tri_vae8_base.yaml
+    overrides: {vae.beta: 0.35}
+    sampling: {sampler: vae, steps: 1}
+  - id: V02
+    base: configs/experiments/tri_vae8_base.yaml
+    overrides: {vae.beta: 0.20}
+    sampling: {sampler: vae, steps: 1}

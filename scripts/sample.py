@@ -8,7 +8,7 @@ from src.autoencoder import FrozenFluxAE
 from src.evaluation import image_set_manifest_path
 from src.inference import load_generator,to_image
 from src.runtime import amp_context,json_save,sha256,environment
-from src.sampling import generate_latents,initial_noise,expected_nfe,validate_seed_range
+from src.sampling import generate_latents,initial_noise,expected_nfe,validate_seed_range,SPACINGS
 
 DEFAULT_COUNTS = {'fid': 10000, 'qualitative': 20, 'dev': 2000}
 REPLAY_SAMPLING_FIELDS = {'sampler', 'steps', 'spacing', 'batch_size', 'weights'}
@@ -46,7 +46,7 @@ def main(argv=None):
     p.add_argument('--device',default='cuda');p.add_argument('--batch-size',type=int)
     p.add_argument('--ae-local-path',help='Path to the same fixed FLUX files on this machine')
     p.add_argument('--sampler',choices=['vae','ddim','dpmpp2m','euler','heun']);p.add_argument('--steps',type=int)
-    p.add_argument('--spacing',choices=['leading','linspace','quadratic_noise'])
+    p.add_argument('--spacing',choices=SPACINGS)
     a=p.parse_args(argv)
     replay = _read_generation_manifest(a.generation_manifest) if a.generation_manifest is not None else None
     if replay is not None:

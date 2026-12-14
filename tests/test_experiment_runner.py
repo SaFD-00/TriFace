@@ -11,6 +11,7 @@ import pytest
 import torch
 import yaml
 
+from src import experiment_analysis as analysis, experiment_queue as gpu_queue
 from src import experiment_runner as runner, experiments as planner
 from src.autoencoder import ae_identity
 from src.config import load_config
@@ -18,6 +19,7 @@ from src.runtime import sha256
 
 ROOT = Path(__file__).resolve().parents[1]
 UUID = 'GPU-a1112222-3333-4444-5555-666677778888'
+SECOND = 'GPU-b1112222-3333-4444-5555-666677778888'
 SOURCE = {'git_commit': 'a' * 40, 'git_dirty': False}
 FAKE_CLI = r'''
 import argparse
@@ -114,6 +116,8 @@ elif stage == 'sample':
                 'batch_size': args.batch_size}
     if args.spacing is not None:
         sampling['spacing'] = args.spacing
+    if control == 'bad_spacing':
+        sampling['spacing'] = 'quadratic_noise'
     nfe = args.steps * (2 if args.sampler == 'heun' else 1)
     hashes = {}
     for i in range(1 if control == 'partial' else args.count):
@@ -208,7 +212,8 @@ def case(tmp_path, monkeypatch):
     sidecar = cache / 'validation_reference.json'
     _write(sidecar, {'kind': 'internal_validation_only', 'not_course_reference': True,
                      'reference_stats_sha256': sha256(reference), 'cache_fingerprint': sha256(manifest)})
-    environment = {'gpu_uuid': UUID, 'gpu_index': 0, 'compute_capability': '12.0'}
+    environment = {'gpu_pool': [{'index': 0, 'uuid': UUID}, {'index': 1, 'uuid': SECOND}],
+                   'compute_capability': '12.0'}
 
     def capture(cfg, evaluation, root):
         metadata = json.loads(manifest.read_text())
@@ -220,7 +225,8 @@ def case(tmp_path, monkeypatch):
                 'reference_sidecar_sha256': sha256(sidecar)}
 
     monkeypatch.setattr(planner, '_capture_bindings', capture)
-    monkeypatch.setattr(runner, '_check_gpu_idle', lambda uuid: uuid == UUID or pytest.fail('wrong GPU UUID'))
+    monkeypatch.setenv('CUDA_VISIBLE_DEVICES', UUID)
+    monkeypatch.setattr(runner, 'busy_gpus', dict)
     now = datetime(2026, 12, 1, tzinfo=timezone.utc)
 
     class CourseClock(datetime):
@@ -358,14 +364,97 @@ def test_child_lease_survives_driver_release(case):
     root, _, path = case
     run = runner._open_run(path, root)
     script = 'import sys; sys.stdin.readline()'
-    with runner._lease(run) as fd:
+    with runner.gpu_lease(run.root) as fd:
         process = subprocess.Popen([sys.executable, '-c', script], pass_fds=(fd,), stdin=subprocess.PIPE)
     try:
-        with pytest.raises(RuntimeError, match='Physical GPU 0 lease held'):
+        with pytest.raises(RuntimeError, match='GPU lease held'):
             runner.execute_plan(path, 'F00', root=root)
         assert _calls(root) == []
     finally:
         process.communicate(b'quit\n', timeout=5)
+
+
+def test_plan_moves_between_pooled_gpus_and_records_the_one_used(case, monkeypatch):
+    root, _, path = case
+    monkeypatch.setattr(runner, 'busy_gpus', lambda: {SECOND: [99]})
+    monkeypatch.setenv('CUDA_VISIBLE_DEVICES', SECOND)
+    with pytest.raises(runner.GpuBusy, match='PID 99'):
+        runner.execute_plan(path, 'F00', root=root)
+    assert _calls(root) == []
+    assert runner.get_state(path, 'F00', root=root)['failure']['gpu_busy'] is True
+    monkeypatch.setattr(runner, 'busy_gpus', lambda: {UUID: [77]})
+    assert runner.retry_attempt(path, 'F00', root=root)['status'] == 'COMPLETED'
+    assert {row['gpu'] for row in _calls(root)} == {SECOND}
+    intents = [json.loads(file.read_text()) for file in (root / path.parent).rglob('*.intent.json')]
+    assert len(intents) == 3 and {row['gpu_uuid'] for row in intents} == {SECOND}
+
+
+def test_gpu_wait_requires_a_continuous_idle_period(monkeypatch):
+    clock = [0.0]
+    timeline = [{UUID: [1], SECOND: [2]}, {UUID: [1]}, {UUID: [1], SECOND: [3]}, {UUID: [1]}, {UUID: [1]}, {UUID: [1]}]
+    monkeypatch.setattr(gpu_queue.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(gpu_queue.time, 'sleep', lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    monkeypatch.setattr(runner, 'busy_gpus', lambda: timeline[int(clock[0] // 10)])
+    assert gpu_queue.wait_for_gpu([UUID, SECOND], settle=20, poll=10) == SECOND
+    assert clock[0] == 50
+    clock[0] = 10
+    assert gpu_queue.wait_for_gpu([UUID, SECOND], settle=20, poll=10, preferred=SECOND) == SECOND
+    assert clock[0] == 10
+
+
+def _in_process_cli(monkeypatch, root):
+    commands = {'run': runner.execute_plan, 'retry': runner.retry_attempt, 'resume': runner.resume_attempt,
+                'reconcile': runner.reconcile_attempt}
+    actions = []
+
+    def dispatch(argv, *, cwd, stdout, env):
+        actions.append(argv[2])
+        monkeypatch.setenv('CUDA_VISIBLE_DEVICES', env['CUDA_VISIBLE_DEVICES'])
+        try:
+            commands[argv[2]](argv[4], argv[6], root=root)
+        except (OSError, RuntimeError, ValueError):
+            return subprocess.CompletedProcess(argv, 2)
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(gpu_queue.subprocess, 'run', dispatch)
+    monkeypatch.setattr(gpu_queue.time, 'sleep', lambda seconds: None)
+    return actions
+
+
+def test_queue_recovers_from_a_lost_gpu_and_an_interruption(case, monkeypatch):
+    root, _, path = case
+    actions = _in_process_cli(monkeypatch, root)
+    _control(root, train='interrupt')
+    occupied = iter([{}, {UUID: [5]}, {UUID: [5]}, {UUID: [5]}])
+    monkeypatch.setattr(runner, 'busy_gpus', lambda: next(occupied, {}))
+    original = runner.get_state
+
+    def finish_interruption(*args, **kwargs):
+        state = original(*args, **kwargs)
+        if state['status'] == 'INTERRUPTED':
+            _control(root)
+        return state
+
+    monkeypatch.setattr(runner, 'get_state', finish_interruption)
+    assert gpu_queue.run_queue([path], root=root, settle=0, poll=0) == []
+    assert actions == ['run', 'retry', 'resume']
+    assert original(path, 'F00', root=root)['status'] == 'COMPLETED'
+
+
+def test_queue_stops_after_repeated_failures_and_rejected_commands(case, monkeypatch):
+    root, _, path = case
+    actions = _in_process_cli(monkeypatch, root)
+    _control(root, fid='nonzero')
+    assert gpu_queue.run_queue([path], root=root, settle=0, poll=0) == [{'plan': str(path), 'trial': 'F00'}]
+    assert actions == ['run', 'retry', 'retry']
+    # A stale busy record must not keep a command that is rejected before dispatch in the loop.
+    state = runner.get_state(path, 'F00', root=root)
+    state['failure']['gpu_busy'] = True
+    runner._save_state(runner._open_run(path, root), state)
+    actions.clear()
+    monkeypatch.setattr(runner, '_bound', lambda *a, **kw: (_ for _ in ()).throw(ValueError('source changed')))
+    assert len(gpu_queue.run_queue([path], root=root, settle=0, poll=0)) == 1
+    assert actions == ['retry'] * gpu_queue.MAX_FAILURES
 
 
 def test_sampler_plan_reuses_exact_checkpoint_without_train(case):
@@ -387,6 +476,42 @@ def test_sampler_plan_reuses_exact_checkpoint_without_train(case):
     with pytest.raises(ValueError, match='checkpoint|evidence|provenance'):
         runner.execute_plan(child, root=root)
     assert [row['stage'] for row in _calls(root)].count('train') == 1
+
+
+def test_sampler_plan_dispatches_and_reports_each_requested_heun_grid(case):
+    root, suite, path = case
+    runner.execute_plan(path, 'F00', root=root)
+    names = ['quadratic_noise', 'power_heun_150', 'power_heun_250']
+    grids = {'schema_version': 1, 'suite_id': 'gridSmoke', 'purpose': 'dev', 'strategy': 'sampler_only',
+             'tag': 'smoke', 'max_train_trials': 0, 'parent_plan': str(path), 'parents': {'flow': 'F00'},
+             'evaluation': suite['evaluation'], 'trials': [
+                 {'id': f'SF{index:02d}', 'parent': 'flow',
+                  'sampling': {'sampler': 'heun', 'steps': 25, 'spacing': name}}
+                 for index, name in enumerate(names)]}
+    child = _save_plan(root, grids)
+    states = runner.execute_plan(child, root=root)
+    calls = _calls(root)
+    assert [call['stage'] for call in calls].count('train') == 1
+    dispatched = [call['argv'] for call in calls if call['stage'] == 'sample'][1:]
+    assert [argv[argv.index('--spacing') + 1] for argv in dispatched if '--spacing' in argv] == names
+    assert len({state['evaluations'][0]['eval_key'] for state in states.values()}) == 3
+    rows = analysis.collect_results(child, root)
+    assert [(row['status'], row['spacing']) for row in rows] == [('COMPLETED', name) for name in names]
+    assert len({row['group'] for row in rows}) == 1
+
+
+@pytest.mark.parametrize('spacing', [None, 'power_heun_250'])
+def test_manifest_from_another_time_grid_cannot_publish_result(case, spacing):
+    root, suite, _ = case
+    suite['suite_id'] = 'otherGrid'
+    if spacing is not None:
+        suite['trials'][0]['sampling']['spacing'] = spacing
+    path = _save_plan(root, suite)
+    _control(root, sample='bad_spacing')
+    with pytest.raises(ValueError, match='Image manifest differs'):
+        runner.execute_plan(path, 'F00', root=root)
+    state = runner.get_state(path, 'F00', root=root)
+    assert state['status'] == 'FAILED' and state['evaluations'][0]['result_path'] is None
 
 
 def test_explicit_same_train_key_reuses_verified_origin(case):

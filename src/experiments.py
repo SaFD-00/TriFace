@@ -186,7 +186,7 @@ def resolve_trial(suite, trial, root=_ROOT, parent=None):
     cfg['sampling'] = effective_sampling(cfg, requested)
     audit = validate_config(cfg, 'dev_plan')
     if cfg['device'] not in ('cuda', 'cuda:0'):
-        raise ValueError('Dev runner requires physical GPU 0')
+        raise ValueError('Dev runner requires the single visible GPU (cuda:0)')
     for key in ('root', 'cache_dir'):
         path_guard(root, cfg['data'][key], within='artifacts')
     if not cfg['ae']['local_path']:
@@ -207,10 +207,11 @@ def train_key(cfg, bindings):
 def eval_key(checkpoint_sha256, sampling, seed, count, bindings, evaluator_settings):
     if type(checkpoint_sha256) is not str or not _DIGEST.fullmatch(checkpoint_sha256):
         raise ValueError('Evaluation requires an actual checkpoint SHA-256')
+    from .sampling import records_spacing
     sampling = deepcopy(sampling)
     sampling.pop('seed', None)
     sampling.pop('qualitative_seed', None)
-    if sampling.get('sampler') in ('vae', 'euler', 'heun') and sampling.get('spacing') != 'quadratic_noise':
+    if not records_spacing(sampling.get('sampler'), sampling.get('spacing')):
         sampling['spacing'] = None
     return canonical_digest({'schema': 1, 'source': bindings['source'], 'environment': bindings['environment'],
         'checkpoint_sha256': checkpoint_sha256, 'sampling': sampling, 'seed': seed, 'count': count,
@@ -219,18 +220,23 @@ def eval_key(checkpoint_sha256, sampling, seed, count, bindings, evaluator_setti
 
 
 def experiment_environment():
-    """Read physical GPU identity without initializing CUDA or allocating a GPU model."""
+    """Read the interchangeable GPU pool without initializing CUDA or allocating a model.
+
+    The pool holds every physical GPU with the visible GPU's name, driver and compute capability.
+    Dispatch intents record which member ran each stage.
+    """
     import torch
     cmd = ['nvidia-smi', '--query-gpu=index,uuid,name,driver_version,compute_cap', '--format=csv,noheader,nounits']
-    rows = subprocess.check_output(cmd, text=True, timeout=10).strip().splitlines()
+    rows = subprocess.check_output(cmd, text=True, timeout=30).strip().splitlines()
     devices = [list(map(str.strip, row.split(','))) for row in rows]
-    selected = [v for v in devices if len(v) == 5 and v[0] == '0']
-    if len(selected) != 1:
-        raise ValueError('Physical GPU 0 identity is unavailable')
-    gpu = selected[0]
     visible = os.environ.get('CUDA_VISIBLE_DEVICES')
-    if visible != gpu[1] and not (len(devices) == 1 and visible in (None, '0')):
-        raise ValueError('Set CUDA_VISIBLE_DEVICES to the physical GPU 0 UUID')
+    selected = [v for v in devices if len(v) == 5 and v[1] == visible]
+    if len(devices) == 1 and visible in (None, '0'):
+        selected = devices
+    if len(selected) != 1 or len(selected[0]) != 5:
+        raise ValueError('Set CUDA_VISIBLE_DEVICES to one physical GPU UUID')
+    gpu = selected[0]
+    pool = [{'index': int(v[0]), 'uuid': v[1]} for v in devices if len(v) == 5 and v[2:] == gpu[2:]]
     versions = {}
     for package in ('torch', 'numpy', 'diffusers', 'clean-fid', 'Pillow', 'tensorboard', 'PyYAML', 'safetensors', 'filelock'):
         try:
@@ -242,7 +248,18 @@ def experiment_environment():
         raise ValueError('Local clean-fid Inception weights missing; no download is permitted')
     return {'python': sys.version.split()[0], 'versions': versions, 'torch_cuda': torch.version.cuda,
             'clean_fid_inception_sha256': sha256(inception),
-            'gpu_index': 0, 'gpu_uuid': gpu[1], 'gpu_name': gpu[2], 'driver': gpu[3], 'compute_capability': gpu[4]}
+            'gpu_pool': pool, 'gpu_name': gpu[2], 'driver': gpu[3], 'compute_capability': gpu[4]}
+
+
+def selected_gpu(environment):
+    """Return the UUID of the pooled GPU exposed to this process."""
+    pool = [gpu['uuid'] for gpu in environment['gpu_pool']]
+    visible = os.environ.get('CUDA_VISIBLE_DEVICES')
+    if visible in pool:
+        return visible
+    if len(pool) == 1 and visible in (None, '0'):
+        return pool[0]
+    raise ValueError('Set CUDA_VISIBLE_DEVICES to one GPU UUID from the sealed pool')
 
 
 def _precision(cfg, env):
@@ -251,7 +268,7 @@ def _precision(cfg, env):
     if setting == 'auto':
         return 'bf16' if capability >= (8, 0) else 'fp16'
     if setting == 'bf16' and capability < (8, 0):
-        raise ValueError('BF16 unsupported on physical GPU 0')
+        raise ValueError('BF16 unsupported on the selected GPU')
     return setting
 
 

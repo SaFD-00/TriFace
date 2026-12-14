@@ -22,7 +22,7 @@ def main(argv=None):
     planner.add_argument('--budget', type=Path, help='Measured benchmark budget receipt')
     actions = {
         'status': 'Read an experiment plan and attempt state',
-        'run': 'Execute ready trials sequentially on GPU0',
+        'run': 'Execute ready trials sequentially on the visible GPU',
         'resume': 'Resume an interrupted training attempt from its verified last.pt',
         'retry': 'Retry a failed stage without overwriting prior artifacts',
         'reconcile': 'Check interrupted attempts against their processes and artifacts',
@@ -36,6 +36,9 @@ def main(argv=None):
             command.add_argument('--trial', required=True)
         if name == 'run':
             command.add_argument('--dry-run', action='store_true', help='Verify the plan without dispatching a job')
+    queue = commands.add_parser('queue', help='Advance plans one trial at a time on the first free pooled GPU')
+    queue.add_argument('--plan', type=Path, nargs='+', required=True)
+    queue.add_argument('--settle', type=float, default=60, help='Seconds without compute processes before use')
     compare = commands.add_parser('compare', help='Compare verified dev results and keep failed trial rows')
     compare.add_argument('--plan', type=Path, required=True)
     compare.add_argument('--out', type=Path, help='New report directory under artifacts/dev')
@@ -49,6 +52,10 @@ def main(argv=None):
             print(json.dumps({'status': plan['status'], 'blocked_reasons': plan['blocked_reasons']}, indent=2))
             return 2
         print(seal_plan(plan, root=ROOT))
+    elif args.command == 'queue':
+        from src.experiment_queue import run_queue
+
+        return 1 if run_queue(args.plan, root=ROOT, settle=args.settle) else 0
     elif args.command == 'compare':
         from src.experiment_analysis import collect_results, export_report
 

@@ -8,28 +8,48 @@ import pytest
 import yaml
 
 from src import experiments as ex
+from src.config import load_config
 
 ROOT = Path(__file__).resolve().parents[1]
 REAL_CAPTURE = ex._capture_bindings
 
 
-def test_multi_gpu_host_requires_physical_uuid_mask(monkeypatch):
-    out = '0, GPU-first, GPU A, 580, 12.0\n1, GPU-second, GPU B, 580, 12.0\n'
+def test_environment_binds_the_pool_of_matching_gpus(monkeypatch):
+    out = ('0, GPU-first, GPU A, 580, 12.0\n1, GPU-second, GPU A, 580, 12.0\n'
+           '2, GPU-other, GPU B, 580, 12.0\n')
     monkeypatch.setattr(ex.subprocess, 'check_output', lambda *args, **kwargs: out)
-    for mask in (None, '0', '1', 'GPU-second'):
-        if mask is None:
-            monkeypatch.delenv('CUDA_VISIBLE_DEVICES', raising=False)
-        else:
-            monkeypatch.setenv('CUDA_VISIBLE_DEVICES', mask)
-        with pytest.raises(ValueError, match='physical GPU 0 UUID'):
-            ex.experiment_environment()
+    monkeypatch.setattr(ex.importlib.metadata, 'version', lambda package: 'test')
+    monkeypatch.setattr(ex.Path, 'is_file', lambda path: True)
+    monkeypatch.setattr(ex, 'sha256', lambda path: 'a' * 64)
+    environments = []
+    for mask in ('GPU-first', 'GPU-second'):
+        monkeypatch.setenv('CUDA_VISIBLE_DEVICES', mask)
+        environments.append(ex.experiment_environment())
+        assert ex.selected_gpu(environments[-1]) == mask
+    assert environments[0] == environments[1]
+    assert environments[0]['gpu_pool'] == [{'index': 0, 'uuid': 'GPU-first'}, {'index': 1, 'uuid': 'GPU-second'}]
+    monkeypatch.setenv('CUDA_VISIBLE_DEVICES', 'GPU-other')
+    with pytest.raises(ValueError, match='from the sealed pool'):
+        ex.selected_gpu(environments[0])
+
+
+@pytest.mark.parametrize('mask', [None, '0', '1', 'GPU-first,GPU-second', 'GPU-missing'])
+def test_multi_gpu_host_requires_one_physical_uuid(monkeypatch, mask):
+    out = '0, GPU-first, GPU A, 580, 12.0\n1, GPU-second, GPU A, 580, 12.0\n'
+    monkeypatch.setattr(ex.subprocess, 'check_output', lambda *args, **kwargs: out)
+    if mask is None:
+        monkeypatch.delenv('CUDA_VISIBLE_DEVICES', raising=False)
+    else:
+        monkeypatch.setenv('CUDA_VISIBLE_DEVICES', mask)
+    with pytest.raises(ValueError, match='one physical GPU UUID'):
+        ex.experiment_environment()
 
 
 @pytest.fixture
 def context(tmp_path, monkeypatch):
     shutil.copytree(ROOT / 'configs', tmp_path / 'configs')
     (tmp_path / 'artifacts/dev').mkdir(parents=True)
-    env = {'gpu_index': 0, 'gpu_uuid': 'GPU-example', 'compute_capability': '12.0', 'versions': {'torch': 'test'}}
+    env = {'gpu_pool': [{'index': 0, 'uuid': 'GPU-example'}], 'compute_capability': '12.0', 'versions': {'torch': 'test'}}
     binding = {'source': {'git_commit': 'a' * 40, 'git_dirty': False}, 'environment': env,
                'resolved_precision': 'bf16', 'cache_fingerprint': 'b' * 64, 'ae_identity': {'weights_sha256': 'c' * 64},
                'reference_sha256': 'd' * 64, 'reference_sidecar_sha256': 'e' * 64}
@@ -117,6 +137,24 @@ def test_canonical_digest_and_eval_identity(context):
     assert key() != key(s={**sampling, 'batch_size': sampling['batch_size'] + 1})
     assert key() == key(s={**sampling, 'seed': 99, 'qualitative_seed': 98})
     assert plan['trials'][0]['train_key'] != plan['trials'][1]['train_key']
+
+
+def test_eval_key_separates_time_grids_and_preserves_v1_identities():
+    bindings = dict.fromkeys(('source', 'environment', 'cache_fingerprint', 'reference_sha256',
+                              'reference_sidecar_sha256'), 'test')
+
+    def key(sampler, steps, spacing):
+        sampling = {'sampler': sampler, 'steps': steps, 'spacing': spacing, 'weights': 'ema', 'batch_size': 16}
+        return ex.eval_key('e' * 64, sampling, 714159, 2000, bindings, {'mode': 'clean'})
+
+    heun = {name: key('heun', 25, name)
+            for name in ('leading', 'quadratic_noise', 'power_heun_150', 'power_heun_250')}
+    ddim = {name: key('ddim', 50, name) for name in ('leading', 'power_ddim_085', 'power_ddim_115')}
+    # Stored v1 evaluation records depend on these exact identities.
+    assert heun['leading'] == '672ad67a5b1b6ce3c3c3b2aafee03af8974b60b0dfb6edaab411366b0bea1300'
+    assert heun['quadratic_noise'] == 'b5a54456d1586f68b25f1df12a1cdfa0b29e5b6ef252f9dbfc66cd7c18882a3b'
+    assert ddim['leading'] == 'd93bfdf43c93d76bbb8d377ea6684fad3d6f4794015c03d7afdfceec5bf47fb6'
+    assert len({*heun.values(), *ddim.values()}) == 7
 
 
 def test_suite_schema_and_safe_paths(context):
@@ -256,3 +294,24 @@ def test_capture_checks_real_files_and_reference_binding(context, monkeypatch):
     reference.write_bytes(b'tampered')
     with pytest.raises(ValueError, match='reference does not match'):
         ex._capture_bindings(cfg, ev, root)
+
+
+@pytest.mark.parametrize('family,factor,values,parameters', [
+    ('vae', ('vae', 'beta'), [0.5, 0.35, 0.2], [46_901_840] * 3),
+    ('diffusion', ('model', 'attention_resolutions'), [[8, 4], [16, 8, 4]], [64_110_416, 64_627_216]),
+    ('flow', ('flow', 'logit_mean'), [0.0, -0.5, 0.5], [48_248_384] * 3),
+])
+def test_improvement_suites_change_one_factor(family, factor, values, parameters):
+    suite = ex.load_suite(ROOT / f'configs/experiments/tri_{family}.yaml')
+    resolved = [ex.resolve_trial(suite, trial) for trial in suite['trials']]
+    section, key = factor
+    assert [cfg[section][key] for cfg, _ in resolved] == values
+    assert [audit['parameters'] for _, audit in resolved] == parameters
+    assert {audit['nfe'] for _, audit in resolved} == {1 if family == 'vae' else 50}
+    for cfg, _ in resolved:
+        assert cfg['data']['validation_count'] == 2000 and cfg['training']['steps'] == 20000
+        cfg[section].pop(key)
+        assert cfg == resolved[0][0]
+    control = load_config(ROOT / f'configs/submission/{family}.yaml')
+    assert control[section][key] == values[0]
+    assert control['sampling']['spacing'] == resolved[0][0]['sampling']['spacing']

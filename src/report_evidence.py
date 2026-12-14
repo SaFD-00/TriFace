@@ -5,6 +5,8 @@ import json
 
 
 REPORT_EVIDENCE_PREFIX = "triface-evidence-sha256:"
+PAIRED_EVIDENCE_PREFIX = "triface-paired-development-sha256:"
+PAIRED_EVIDENCE_PATH = "docs/validation/paired_development.json"
 
 
 def report_evidence_fingerprint(digests: dict[str, str]) -> str:

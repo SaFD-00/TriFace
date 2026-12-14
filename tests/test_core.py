@@ -15,7 +15,7 @@ from src.models.vae import vae_loss
 from src.models.flow import FlowTransformer
 from src.objectives import DiffusionSchedule,Objective,min_snr_weight,flow_times
 from src.sampling import (generate_latents,expected_nfe,initial_noise,ddim_indices,validate_sampling,
-                          validate_seed_range,seed_ranges_overlap)
+                          validate_seed_range,seed_ranges_overlap,flow_time_grid)
 from src.evaluation import image_set_manifest_path,validate_image_set
 from src.runtime import EMA,json_save,sha256
 
@@ -143,6 +143,89 @@ def test_ddim_oracle_and_call_budget():
     m=Oracle();result,nfe=generate_latents(m,x,cfg)
     assert nfe==50==m.calls
     assert torch.allclose(result,target,atol=1e-5)
+
+@pytest.mark.parametrize(('spacing', 'expected'), [
+    ('power_ddim_085', [
+        980, 963, 946, 929, 912, 894, 877, 860, 842, 825, 807, 790, 772, 754, 736, 718, 700,
+        682, 664, 646, 627, 609, 590, 572, 553, 534, 515, 496, 477, 458, 438, 418, 399, 378,
+        358, 338, 317, 296, 275, 254, 232, 210, 187, 164, 141, 116, 91, 65, 36, 0]),
+    ('power_ddim_115', [
+        980, 957, 934, 911, 889, 866, 843, 821, 798, 776, 754, 732, 709, 687, 666, 644, 622,
+        600, 579, 557, 536, 515, 494, 473, 452, 431, 411, 390, 370, 350, 330, 310, 290, 271,
+        251, 232, 213, 194, 176, 158, 140, 122, 105, 88, 71, 55, 39, 25, 11, 0]),
+])
+def test_power_ddim_uses_registered_indices_and_recovers_oracle(spacing, expected):
+    cfg = config('diffusion')
+    cfg['sampling']['spacing'] = spacing
+    schedule = DiffusionSchedule(cfg['diffusion'])
+    target = torch.randn(2, 16, 16, 16)
+    times = []
+
+    def oracle(x, t):
+        times.append(int(t[0]))
+        a = schedule.alpha_bar[t][:, None, None, None]
+        return (x - a.sqrt() * target) / (1 - a).sqrt()
+
+    start = schedule.noisy(target, torch.randn_like(target), torch.full((2,), 980))
+    result, nfe = generate_latents(oracle, start, cfg)
+    assert times == expected and nfe == 50
+    assert torch.allclose(result, target, atol=1e-5)
+
+@pytest.mark.parametrize(('spacing', 'exponent'), [('power_heun_150', 1.5), ('power_heun_250', 2.5)])
+def test_power_heun_uses_registered_nodes_for_fifty_calls(spacing, exponent):
+    cfg = config('flow')
+    cfg['sampling']['spacing'] = spacing
+    grid = flow_time_grid(25, spacing, 'cpu')
+    assert grid.dtype == torch.float32 and (grid[1:] < grid[:-1]).all()
+    assert grid[0] == 1 and grid[-1] == 0
+    assert grid.tolist() == pytest.approx([1 - (i / 25) ** exponent for i in range(26)], abs=6e-8)
+    times = []
+
+    def velocity(x, t):
+        times.append(t[0].item())
+        return torch.full_like(x, 2)
+
+    noise = torch.randn(2, 16, 16, 16)
+    result, nfe = generate_latents(velocity, noise, cfg)
+    assert nfe == 50 and times == [t.item() for pair in zip(grid[:-1], grid[1:]) for t in pair]
+    assert torch.allclose(result, noise - 2, atol=2e-5)
+
+@pytest.mark.parametrize(('family', 'sampler', 'steps', 'spacing', 'timesteps'), [
+    ('diffusion', 'ddim', 49, 'power_ddim_085', 1000),
+    ('diffusion', 'ddim', 50, 'power_ddim_085', 999),
+    ('diffusion', 'ddim', 50, 'power_ddim_115', 2000),
+    ('diffusion', 'dpmpp2m', 50, 'power_ddim_115', 1000),
+    ('diffusion', 'ddim', 50, 'power_heun_150', 1000),
+    ('flow', 'heun', 24, 'power_heun_150', None),
+    ('flow', 'euler', 25, 'power_heun_250', None),
+    ('flow', 'heun', 25, 'power_ddim_085', None),
+    ('flow', 'heun', 25, 'power_heun_200', None),
+    ('vae', 'vae', 1, 'power_heun_150', None),
+])
+def test_mismatched_power_grid_is_rejected_before_forward(family, sampler, steps, spacing, timesteps):
+    cfg = config(family)
+    cfg['sampling'].update(sampler=sampler, steps=steps, spacing=spacing)
+    if timesteps is not None:
+        cfg['diffusion']['timesteps'] = timesteps
+    calls = []
+
+    def model(*args):
+        calls.append(args)
+        return torch.zeros(1, 16, 16, 16)
+
+    model.decode = model
+    with pytest.raises(ValueError, match=f'{spacing} spacing requires|Unknown flow spacing'):
+        validate_sampling(cfg)
+    with pytest.raises(ValueError, match=f'{spacing} spacing requires|Unknown flow spacing'):
+        generate_latents(model, torch.ones(1, 16, 16, 16), cfg)
+    assert calls == []
+
+@pytest.mark.parametrize(('family', 'spacing'), [('diffusion', 'power_heun_150'), ('flow', 'power_ddim_085')])
+def test_power_grid_cannot_select_the_solver_of_another_model(family, spacing):
+    sampler, steps = ('heun', 25) if family == 'diffusion' else ('ddim', 50)
+    with pytest.raises(ValueError, match='Unknown (diffusion sampler|flow solver)'):
+        expected_nfe({'model': {'name': family},
+                      'sampling': {'sampler': sampler, 'steps': steps, 'spacing': spacing}})
 
 @pytest.mark.parametrize(('sampler', 'timesteps', 'steps', 'spacing', 'error'), [
     ('ddim', 8, 25, 'leading', 'More inference than training timesteps'),

@@ -1,4 +1,4 @@
-"""Measure GPU0 training, generation and clean-FID costs on the development split."""
+"""Measure training, generation and clean-FID costs on one pooled GPU and the development split."""
 try:
     from . import _bootstrap
 except ImportError:
@@ -15,12 +15,11 @@ import sys
 import time
 from uuid import uuid4
 
-from filelock import FileLock
-
 from src.config import load_config, validate_config
 from src.evaluation import DEV_FID_STATUSES, image_set_manifest_path, validate_image_set
 from src.experiment_analysis import UpdateTiming
-from src.experiments import canonical_digest, experiment_environment, path_guard
+from src.experiment_runner import _check_gpu_idle, gpu_lease
+from src.experiments import canonical_digest, experiment_environment, path_guard, selected_gpu
 from src.runtime import environment, sha256, source_revision
 from src.training import train
 
@@ -111,14 +110,6 @@ def _eval_pilot(pilot, output, root, image_count):
     return result
 
 
-def _gpu_available(gpu):
-    result = subprocess.check_output([
-        'nvidia-smi', '--id', gpu['gpu_uuid'], '--query-compute-apps=pid', '--format=csv,noheader',
-    ], text=True, timeout=10)
-    if result.strip():
-        raise RuntimeError('Physical GPU 0 already has an active compute process')
-
-
 def benchmark(configs, output, deadline, preparation_seconds, image_count, kind):
     if not math.isfinite(preparation_seconds) or preparation_seconds < 0:
         raise ValueError('Preparation seconds must be a finite nonnegative measurement')
@@ -134,17 +125,16 @@ def benchmark(configs, output, deadline, preparation_seconds, image_count, kind)
         raise ValueError('Pass one config per benchmark model family')
     for cfg in presets:
         if cfg['device'] not in ('cuda', 'cuda:0'):
-            raise ValueError('Benchmark requires physical GPU 0')
+            raise ValueError('Benchmark requires the single visible GPU (cuda:0)')
         cfg['device'] = 'cuda:0'
         validate_config(cfg, 'dev_plan')
-    lock_dir = path_guard(root, 'artifacts/dev/experiments', within='artifacts/dev')
-    lock_dir.mkdir(parents=True, exist_ok=True)
-    with FileLock(lock_dir / '.gpu0.lock', timeout=0):
+    with gpu_lease(root):
         gpu = experiment_environment()
-        _gpu_available(gpu)
+        uuid = selected_gpu(gpu)
+        _check_gpu_idle(uuid)
         target.mkdir(parents=True, exist_ok=False)
         _write_json(target / 'environment.json', {
-            'gpu': gpu, 'runtime': environment('cuda:0'), 'source': source_revision(),
+            'gpu': gpu, 'gpu_uuid': uuid, 'runtime': environment('cuda:0'), 'source': source_revision(),
             'disk_available_bytes': shutil.disk_usage(target).free,
             'preparation_seconds': preparation_seconds, 'expected_model_families': families,
         })

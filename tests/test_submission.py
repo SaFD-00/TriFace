@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -18,7 +19,12 @@ from src.evaluation import (
     image_set_manifest_path,
     validate_image_set,
 )
-from src.report_evidence import REPORT_EVIDENCE_PREFIX, report_evidence_fingerprint
+from src.report_evidence import (
+    PAIRED_EVIDENCE_PATH,
+    PAIRED_EVIDENCE_PREFIX,
+    REPORT_EVIDENCE_PREFIX,
+    report_evidence_fingerprint,
+)
 from src.runtime import json_save, sha256, stream_sha256
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,12 +65,14 @@ def _synthetic_fid_receipt(model, fid_digest, checkpoint_digest,
     }
 
 
-def _write_pdf(path, page_count=4, keywords=None):
+def _write_pdf(path, page_count=4, keywords=None, subject=None):
     writer = PdfWriter()
     for _ in range(page_count):
         writer.add_blank_page(width=612, height=792)
     if keywords is not None:
         writer.add_metadata({"/Keywords": keywords})
+    if subject is not None:
+        writer.add_metadata({"/Subject": subject})
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("wb") as stream:
@@ -339,6 +347,14 @@ def _submission_evidence_digests(root, outputs):
     return digests
 
 
+def test_code_archive_lists_every_tracked_runtime_file():
+    tracked = subprocess.run(['git', 'ls-files', 'configs', 'scripts', 'src', 'tests'], cwd=ROOT,
+                             capture_output=True, text=True)
+    if tracked.returncode:
+        pytest.skip('requires a Git checkout')
+    assert set(tracked.stdout.split()) <= set(build_submission.SOURCE_ALLOWLIST)
+
+
 def test_code_archive_uses_explicit_allowlist(tmp_path):
     for relative in build_submission.SOURCE_ALLOWLIST:
         source = ROOT / relative
@@ -486,6 +502,19 @@ def test_report_evidence_fingerprint_mismatch_fails_before_package_output(tmp_pa
     assert not package_dir.exists()
 
 
+def test_report_development_evidence_matches_the_archived_bytes(tmp_path):
+    development = tmp_path / PAIRED_EVIDENCE_PATH
+    development.parent.mkdir(parents=True)
+    development.write_text("[]")
+    digest = sha256(development)
+    report = _write_pdf(tmp_path / "report.pdf", subject=PAIRED_EVIDENCE_PREFIX + digest)
+    assert build_submission._validate_report_evidence(report, {}, tmp_path) == {PAIRED_EVIDENCE_PATH: digest}
+
+    development.write_text("[{}]")
+    with pytest.raises(ValueError, match="Report development evidence"):
+        build_submission._validate_report_evidence(report, {}, tmp_path)
+
+
 def test_package_output_must_not_be_inside_separate_evidence_root(tmp_path):
     source_root = tmp_path / "source"
     evidence_root = tmp_path / "evidence"
@@ -553,6 +582,52 @@ def test_sampling_match_ignores_batch_size_and_seed_presets():
     second = {**first, "batch_size": 4, "seed": 999, "qualitative_seed": 888}
     assert build_submission.same_sampling_settings(first, second)
     assert not build_submission.same_sampling_settings(first, {**second, "steps": 24})
+
+
+def _collect_with_sampling(root, monkeypatch, model, sampling, qualitative=None):
+    result = _write_evidence_fixture(root, model=model)
+    monkeypatch.setattr(build_submission, "MODELS", (model,))
+
+    def load_images(folder, count):
+        purpose = Path(folder).parent.name
+        manifest = dict(result[f"{purpose}_manifest"])
+        manifest["sampling"] = {**manifest["sampling"], **sampling,
+                                **(qualitative or {} if purpose == "qualitative" else {})}
+        return [], manifest, result[f"{purpose}_manifest_sha256"]
+
+    monkeypatch.setattr(build_submission, "_load_final_images", load_images)
+    return build_submission.collect_model_outputs(root)
+
+
+@pytest.mark.parametrize(("model", "sampling"), [
+    ("diffusion", {"spacing": "power_ddim_085"}),
+    ("diffusion", {"spacing": "power_ddim_115"}),
+    ("diffusion", {"sampler": "dpmpp2m", "spacing": "linspace"}),
+    ("flow", {"spacing": "power_heun_150"}),
+    ("flow", {"spacing": "power_heun_250"}),
+])
+def test_collect_outputs_accepts_matching_time_grids(tmp_path, monkeypatch, model, sampling):
+    output, = _collect_with_sampling(tmp_path, monkeypatch, model, sampling)
+    assert output["fid_manifest"]["sampling"]["spacing"] == sampling["spacing"]
+
+
+@pytest.mark.parametrize(("model", "sampling"), [
+    ("diffusion", {"sampler": "dpmpp2m", "spacing": "power_ddim_085"}),
+    ("diffusion", {"sampler": "dpmpp2m", "spacing": "leading"}),
+    ("diffusion", {"spacing": "power_heun_150"}),
+    ("diffusion", {"spacing": "power_ddim_085", "steps": 49}),
+    ("flow", {"spacing": "power_ddim_085"}),
+    ("flow", {"spacing": "power_heun_200"}),
+])
+def test_collect_outputs_rejects_incompatible_time_grids(tmp_path, monkeypatch, model, sampling):
+    with pytest.raises(ValueError, match="spacing"):
+        _collect_with_sampling(tmp_path, monkeypatch, model, sampling)
+
+
+def test_collect_outputs_requires_one_grid_for_fid_and_qualitative_sets(tmp_path, monkeypatch):
+    with pytest.raises(ValueError, match="spacing differ"):
+        _collect_with_sampling(tmp_path, monkeypatch, "flow", {"spacing": "power_heun_150"},
+                               qualitative={"spacing": "power_heun_250"})
 
 
 def test_final_evidence_requires_final_receipt_and_exact_fid_manifest(tmp_path):

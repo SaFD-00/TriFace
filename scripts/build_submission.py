@@ -26,8 +26,13 @@ from src.evaluation import (
     validate_image_set,
 )
 from src.runtime import sha256, stream_sha256
-from src.sampling import expected_nfe, seed_ranges_overlap, validate_seed_range
-from src.report_evidence import REPORT_EVIDENCE_PREFIX, report_evidence_fingerprint
+from src.sampling import expected_nfe, seed_ranges_overlap, supports_explicit_spacing, validate_seed_range
+from src.report_evidence import (
+    PAIRED_EVIDENCE_PATH,
+    PAIRED_EVIDENCE_PREFIX,
+    REPORT_EVIDENCE_PREFIX,
+    report_evidence_fingerprint,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ("vae", "diffusion", "flow")
@@ -56,10 +61,17 @@ SOURCE_ALLOWLIST = (
     "configs/diffusion.yaml",
     "configs/experiments/core.yaml",
     "configs/experiments/samplers.yaml",
+    "configs/experiments/tri_diffusion.yaml",
+    "configs/experiments/tri_flow.yaml",
+    "configs/experiments/tri_vae.yaml",
+    "configs/experiments/tri_vae8_base.yaml",
     "configs/flow.yaml",
     "configs/knobs.yaml",
     "configs/submission/diffusion.yaml",
     "configs/submission/flow.yaml",
+    "configs/submission/tri_diffusion.yaml",
+    "configs/submission/tri_flow.yaml",
+    "configs/submission/tri_vae.yaml",
     "configs/submission/vae.yaml",
     "configs/vae.yaml",
     "docs/DATA_PREPARATION.md",
@@ -70,6 +82,7 @@ SOURCE_ALLOWLIST = (
     "docs/validation/cli_checks.json",
     "docs/validation/config_audit.json",
     "docs/validation/environment.json",
+    PAIRED_EVIDENCE_PATH,
     "docs/validation/pytest.txt",
     "scripts/__init__.py",
     "scripts/_bootstrap.py",
@@ -97,6 +110,7 @@ SOURCE_ALLOWLIST = (
     "src/evaluation.py",
     "src/experiment_analysis.py",
     "src/experiment_diagnostics.py",
+    "src/experiment_queue.py",
     "src/experiment_runner.py",
     "src/experiments.py",
     "src/inference.py",
@@ -446,7 +460,8 @@ def collect_model_outputs(root):
             sampling = manifest.get("sampling")
             if not isinstance(sampling, dict) or sampling.get("weights") not in ("ema", "raw"):
                 raise ValueError(f"{model}: missing sampling settings")
-            if model == "diffusion" and sampling.get("spacing") not in ("leading", "linspace"):
+            if model == "diffusion" and not supports_explicit_spacing(
+                    sampling.get("sampler"), sampling.get("spacing")):
                 raise ValueError(f"{model}: invalid diffusion timestep spacing in manifest")
             expected = expected_nfe({"model": {"name": model}, "sampling": sampling})
             if (type(manifest.get("expected_nfe")) is not int or type(manifest.get("actual_nfe")) is not int
@@ -541,7 +556,7 @@ def _validate_report(report, root):
     return report
 
 
-def _validate_report_evidence(report, evidence_digests):
+def _validate_report_evidence(report, evidence_digests, source_root):
     """Reject a generated report whose bound evidence differs from this package."""
     from pypdf import PdfReader
 
@@ -553,6 +568,13 @@ def _validate_report_evidence(report, evidence_digests):
         package_fingerprint = report_evidence_fingerprint(evidence_digests)
         if report_fingerprint != package_fingerprint:
             raise ValueError("Report evidence fingerprint does not match selected submission evidence")
+    subject = metadata.get("/Subject") if metadata is not None else None
+    if isinstance(subject, str) and subject.startswith(PAIRED_EVIDENCE_PREFIX):
+        digest = subject.removeprefix(PAIRED_EVIDENCE_PREFIX)
+        if not _is_digest(digest) or sha256(Path(source_root) / PAIRED_EVIDENCE_PATH) != digest:
+            raise ValueError("Report development evidence differs from the source archive")
+        return {PAIRED_EVIDENCE_PATH: digest}
+    return {}
 
 
 def build_archives(student_id, report, root=ROOT, *, evidence_root=None, package_dir=None):
@@ -613,7 +635,7 @@ def build_archives(student_id, report, root=ROOT, *, evidence_root=None, package
         checkpoint_items.append((result["checkpoint"], f"{model}/final.pt"))
         checkpoint_digests[f"{model}/final.pt"] = result["fid_manifest"]["checkpoint_sha256"]
 
-    _validate_report_evidence(report, code_digests)
+    code_digests.update(_validate_report_evidence(report, code_digests, source_root))
 
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".package-stage-", dir=destination) as stage_dir:

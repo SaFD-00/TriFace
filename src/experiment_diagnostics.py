@@ -421,7 +421,7 @@ def diagnose_checkpoint(checkpoint, *, cache_dir=None, device=None, seed=DIAGNOS
     physical_environment = None
     if requested_device.type == "cuda":
         if requested_device.index not in (None, 0):
-            raise ValueError("Experiment diagnostics are restricted to GPU 0")
+            raise ValueError("Experiment diagnostics require the single visible GPU (cuda:0)")
         from .experiments import experiment_environment
 
         physical_environment = experiment_environment()

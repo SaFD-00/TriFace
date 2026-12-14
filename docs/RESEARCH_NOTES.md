@@ -78,6 +78,8 @@ eta=0, leading spacing으로 `t=980,960,...,0`을 사용한다. 학습은 여전
 
 이는 정확히 t=999의 training terminal distribution에서 시작하는 것과 같지는 않다. 초기 Gaussian과 t=980의 분포 사이의 근사 차이가 있으며, linspace(999,...,0)보다 항상 좋다고 주장하지 않는다. spacing은 결과 메타데이터에 기록한다.
 
+같은 50 NFE 안에서 호출 시점만 옮기는 비교용 격자도 있다. DDIM의 `power_ddim_085`와 `power_ddim_115`는 `round(980*(1-i/49)^ρ)`에서 ρ=0.85와 1.15를 쓴다. Heun의 `power_heun_150`과 `power_heun_250`은 `1-(i/25)^p`에서 p=1.5와 2.5를 쓰며, `quadratic_noise`는 p=2에 해당한다. ρ와 p는 이 과제에서 정한 탐색 값이며 문헌의 최적값이 아니다.
+
 정규화 latent는 픽셀과 달리 [-1,1] 범위가 아니므로 x0 clipping, dynamic thresholding을 사용하지 않는다. 51 steps를 요청하면 50으로 몰래 줄이지 않고 오류를 발생시킨다.
 
 DPM-Solver++ 2M의 25/50 NFE preset [R10]은 **선택적 비교 후보**다. epsilon 예측 모델과 diffusers의 `linspace` sampler를 사용한다. 한 단계에서 모델을 한 번 호출하고 이전 step의 예측값을 함께 사용한다. 합성 입력으로 25회와 50회 호출을 확인했다. [검증 기록](VALIDATION.md)

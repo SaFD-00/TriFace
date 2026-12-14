@@ -20,13 +20,14 @@ import yaml
 from .config import CAPS, read_yaml
 from .data import CACHE_VERSION
 from .evaluation import DEV_FID_STATUSES, image_set_manifest_path, validate_image_set
-from .experiments import eval_key, load_plan, verify_bindings
+from .experiments import eval_key, load_plan, selected_gpu, verify_bindings
 from .runtime import atomic_json_save, sha256, stream_sha256
-from .sampling import effective_sampling
+from .sampling import effective_sampling, records_spacing
 
 _ROOT = Path(__file__).resolve().parents[1]
 _DEV = Path('artifacts/dev')
 _EXPERIMENTS = _DEV / 'experiments'
+GPU_LOCK = _EXPERIMENTS / '.gpu.lock'
 _ACTIVE = {'train': 'TRAINING', 'sample': 'SAMPLING', 'fid': 'EVALUATING'}
 _FAILED = {'FAILED', 'INTERRUPTED'}
 _PRECISION = {'bf16': 'torch.bfloat16', 'fp16': 'torch.float16', 'fp32': 'torch.float32'}
@@ -157,16 +158,21 @@ def get_state(plan_path, trial='all', *, root=_ROOT):
     return states if trial == 'all' else states[trial]
 
 
+class GpuBusy(RuntimeError):
+    """Another compute process occupies the selected GPU."""
+
+
 @contextmanager
-def _lease(run):
-    path = _safe_path(run.root, _EXPERIMENTS / '.gpu0.lock', _EXPERIMENTS)
+def gpu_lease(root):
+    """Hold the single lease shared by the GPU pool: one TriFace GPU job at a time."""
+    path = _safe_path(Path(root).resolve(), GPU_LOCK, _EXPERIMENTS)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise RuntimeError('Physical GPU 0 lease held by another runner or child process') from exc
+            raise RuntimeError('GPU lease held by another runner or child process') from exc
         yield fd
     finally:
         # A launched child inherits this open file description. Do not unlock it explicitly.
@@ -188,19 +194,27 @@ def _alive(token):
     return token is not None and _process_token(token['pid']) == token
 
 
-def _check_gpu_idle(uuid):
-    if type(uuid) is not str or not re.fullmatch(r'GPU-[a-fA-F0-9-]+', uuid):
-        raise ValueError('The plan has no valid physical GPU 0 UUID')
+def busy_gpus():
+    """Return {GPU UUID: [PID, ...]} for every active compute process on the host."""
     cmd = ['nvidia-smi', '--query-compute-apps=gpu_uuid,pid', '--format=csv,noheader,nounits']
-    output = subprocess.check_output(cmd, text=True, timeout=10)
+    output = subprocess.check_output(cmd, text=True, timeout=30)
+    busy = {}
     for line in output.splitlines():
         if line.startswith('No running processes') or not line.strip():
             continue
         columns = [value.strip() for value in line.split(',')]
         if len(columns) != 2 or not columns[1].isdigit():
-            raise RuntimeError('Unable to establish physical GPU 0 compute occupancy')
-        if columns[0] == uuid:
-            raise RuntimeError(f'Physical GPU 0 has an active compute process (PID {columns[1]})')
+            raise RuntimeError('Unable to establish GPU compute occupancy')
+        busy.setdefault(columns[0], []).append(int(columns[1]))
+    return busy
+
+
+def _check_gpu_idle(uuid):
+    if type(uuid) is not str or not re.fullmatch(r'GPU-[a-fA-F0-9-]+', uuid):
+        raise ValueError('The plan has no valid physical GPU UUID')
+    active = busy_gpus().get(uuid)
+    if active:
+        raise GpuBusy(f'{uuid} has an active compute process (PID {active[0]})')
 
 
 def _reference(run):
@@ -281,7 +295,7 @@ class _ChildError(RuntimeError):
 def _dispatch(run, trial, state, stage, args, directory, lease, *, fraction=1.):
     _bound(run)
     estimated_hours = _budget(run, trial, stage, fraction)
-    uuid = run.plan['bindings']['environment']['gpu_uuid']
+    uuid = selected_gpu(run.plan['bindings']['environment'])
     _check_gpu_idle(uuid)
     script = _safe_path(run.root, Path('scripts') / args[0], Path('scripts'))
     argv = [sys.executable, str(script), *args[1:]]
@@ -494,7 +508,8 @@ def _mark_failed(run, state, stage, error, evaluation=None, *, interrupted=False
     status = 'INTERRUPTED' if interrupted else 'FAILED'
     if evaluation is not None:
         evaluation['status'] = status
-    failure = {'stage': stage, 'reason': str(error), 'status': status,
+    failure = {'stage': stage, 'reason': str(error), 'status': status, 'gpu_busy': isinstance(error, GpuBusy),
+               'recorded_at_utc': datetime.now(timezone.utc).isoformat(),
                'eval_key': evaluation['eval_key'] if evaluation is not None else None}
     if state['active'] is not None:
         intent = _safe_path(run.root, state['active']['intent_path'], run.path.parent)
@@ -611,9 +626,10 @@ def _verify_images(run, trial, checkpoint, evaluation):
     files, manifest = validate_image_set(folder, count)
     family = trial['config']['model']['name']
     actual_knobs = ('sampler', 'steps', 'batch_size', 'weights')
-    if family == 'diffusion' or evaluation['effective_sampling'].get('spacing') == 'quadratic_noise':
+    requested = evaluation['effective_sampling']
+    if records_spacing(requested['sampler'], requested.get('spacing')):
         actual_knobs += ('spacing',)
-    overrides = {key: evaluation['effective_sampling'][key] for key in actual_knobs}
+    overrides = {key: requested[key] for key in actual_knobs}
     expected = {'purpose': 'dev', 'model': family, 'seed': evaluation['seed'],
                 'sampling': effective_sampling(checkpoint['config'], overrides),
                 'checkpoint': str(run.root / checkpoint['checkpoint_path']),
@@ -746,7 +762,7 @@ def run_eval(run, trial, state, checkpoint, evaluation, lease):
                      '--count', str(evaluation['count']), '--seed', str(evaluation['seed']),
                      '--batch-size', str(sampling['batch_size']), '--sampler', sampling['sampler'],
                      '--steps', str(sampling['steps'])]
-        if trial['config']['model']['name'] == 'diffusion' or sampling.get('spacing') == 'quadratic_noise':
+        if records_spacing(sampling['sampler'], sampling.get('spacing')):
             arguments += ['--spacing', sampling['spacing']]
         evaluation['status'] = 'SAMPLING'
         try:
@@ -835,7 +851,7 @@ def execute_plan(plan_path, trial='all', *, root=_ROOT, dry_run=False):
         return {'dry_run': True, 'plan_status': 'BLOCKED' if reasons else run.plan['status'], 'blocked_reasons': reasons,
                 'budget': run.plan.get('budget'), 'trials': [item['id'] for item in trials]}
     _bound(run, check_deadline=False)
-    with _lease(run) as lease:
+    with gpu_lease(run.root) as lease:
         states = {}
         for item in trials:
             state = _state(run, item)
@@ -849,7 +865,7 @@ def resume_attempt(plan_path, trial, *, root=_ROOT):
     run = _open_run(plan_path, root)
     item = run.trials(_token(trial, 'trial'))[0]
     _bound(run)
-    with _lease(run) as lease:
+    with gpu_lease(run.root) as lease:
         state = _state(run, item)
         _require_idle(state)
         if (state['status'] not in _FAILED or state['failure']['stage'] != 'train'
@@ -862,7 +878,7 @@ def retry_attempt(plan_path, trial, *, root=_ROOT):
     run = _open_run(plan_path, root)
     item = run.trials(_token(trial, 'trial'))[0]
     _bound(run)
-    with _lease(run) as lease:
+    with gpu_lease(run.root) as lease:
         state = _state(run, item)
         _require_idle(state)
         if state['status'] not in _FAILED:
@@ -884,7 +900,7 @@ def reconcile_attempt(plan_path, trial, *, root=_ROOT):
     run = _open_run(plan_path, root)
     item = run.trials(_token(trial, 'trial'))[0]
     _bound(run, check_deadline=False)
-    with _lease(run):
+    with gpu_lease(run.root):
         state = _state(run, item)
         active = state['active']
         if active is None:

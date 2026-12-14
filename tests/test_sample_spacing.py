@@ -7,11 +7,11 @@ import torch
 
 from scripts import sample
 from src.autoencoder import ae_identity
-from src.config import build_model, load_config
+from src.config import build_model, load_config, read_yaml
 from src.data import CACHE_VERSION
 from src.evaluation import image_set_manifest_path
 from src.runtime import sha256
-from src.sampling import effective_sampling, expected_nfe, flow_time_grid, generate_latents
+from src.sampling import SPACINGS, effective_sampling, expected_nfe, flow_time_grid, generate_latents
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -188,3 +188,83 @@ def test_invalid_replay_is_rejected_before_model_allocation(
     with pytest.raises(ValueError, match=error):
         sample.main(['--checkpoint', str(legacy_flow_checkpoint), '--device', 'cpu',
                      '--generation-manifest', str(receipt), *extra])
+
+
+def test_cli_and_configuration_accept_the_same_spacings():
+    rule = read_yaml(ROOT / 'configs/knobs.yaml')['fields']['sampling.spacing']
+    assert tuple(rule['choices']) == SPACINGS
+
+
+@pytest.fixture
+def power_release(tmp_path, monkeypatch):
+    """Generate a small qualitative set on a registered power grid."""
+    class SyntheticDecoder:
+        def __init__(self, cfg, device, expected_identity):
+            assert expected_identity == ae_identity(cfg['ae'])
+
+        def decode(self, latents):
+            return torch.nn.functional.interpolate(latents[:, :3].tanh(), scale_factor=8, mode='nearest')
+
+    monkeypatch.setattr(sample, 'FrozenFluxAE', SyntheticDecoder)
+
+    def generate(spacing):
+        family = 'diffusion' if 'ddim' in spacing else 'flow'
+        cfg = load_config(ROOT / f'configs/submission/{family}.yaml')
+        small = ({'channels': [16, 16], 'blocks': 1, 'heads': 4, 'attention_resolutions': [8]}
+                 if family == 'diffusion' else {'dim': 32, 'depth': 1, 'heads': 4})
+        cfg['model'].update(small)
+        checkpoint = write_checkpoint(tmp_path / 'power.pt', cfg, train_count=60000)
+        target = tmp_path / 'power'
+        sample.main(['--checkpoint', str(checkpoint), '--device', 'cpu', '--purpose', 'qualitative',
+                     '--seed', '66', '--spacing', spacing, '--out', str(target)])
+        return checkpoint, image_set_manifest_path(target)
+
+    return generate
+
+
+@pytest.mark.parametrize('spacing', ['power_ddim_085', 'power_ddim_115', 'power_heun_150', 'power_heun_250'])
+def test_power_grid_cli_records_and_replays_the_same_images(tmp_path, power_release, spacing):
+    checkpoint, receipt = power_release(spacing)
+    manifest = json.loads(receipt.read_text())
+    assert manifest['sampling']['spacing'] == spacing
+    assert manifest['expected_nfe'] == manifest['actual_nfe'] == 50
+    replayed = tmp_path / 'replayed'
+    sample.main(['--checkpoint', str(checkpoint), '--device', 'cpu', '--out', str(replayed),
+                 '--generation-manifest', str(receipt)])
+    replay = json.loads(image_set_manifest_path(replayed).read_text())
+    for key in ('sampling', 'image_sha256'):
+        assert replay[key] == manifest[key]
+
+
+@pytest.mark.parametrize(('spacing', 'change'), [
+    ('power_ddim_085', {'steps': 49}),
+    ('power_ddim_085', {'sampler': 'dpmpp2m'}),
+    ('power_heun_150', {'sampler': 'euler'}),
+    ('power_heun_150', {'spacing': 'power_ddim_115'}),
+])
+def test_altered_power_manifest_is_rejected_before_model_allocation(
+    tmp_path, monkeypatch, power_release, spacing, change,
+):
+    checkpoint, receipt = power_release(spacing)
+    manifest = json.loads(receipt.read_text())
+    manifest['sampling'].update(change)
+    receipt.write_text(json.dumps(manifest))
+    monkeypatch.setattr('src.inference.build_model', lambda cfg: pytest.fail('Allocated a model'))
+    with pytest.raises(ValueError, match='spacing requires'):
+        sample.main(['--checkpoint', str(checkpoint), '--device', 'cpu', '--out', str(tmp_path / 'replayed'),
+                     '--generation-manifest', str(receipt)])
+
+
+@pytest.mark.parametrize('spacing', ['power_heun_150', 'power_heun_250'])
+def test_euler_override_of_inherited_power_grid_uses_uniform_time(tmp_path, spacing):
+    preset = tmp_path / 'flow.yaml'
+    original = load_config(ROOT / 'configs/submission/flow.yaml', (f'sampling.spacing={spacing}',))
+    preset.write_text(json.dumps(original))
+    overrides = ('sampling.sampler=euler', 'sampling.steps=50')
+    cfg = load_config(preset, overrides, stage='final_preflight')
+    assert cfg['sampling']['spacing'] == 'leading'
+    assert cfg['sampling'] == effective_sampling(original, {'sampler': 'euler', 'steps': 50})
+    with pytest.raises(ValueError, match='spacing'):
+        load_config(preset, (*overrides, f'sampling.spacing={spacing}'))
+    with pytest.raises(ValueError, match='spacing'):
+        effective_sampling(original, {'sampler': 'euler', 'spacing': spacing})

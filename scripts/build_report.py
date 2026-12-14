@@ -5,6 +5,7 @@ except ImportError:
     import _bootstrap
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -22,7 +23,7 @@ from tensorboard.backend.event_processing.event_accumulator import EventAccumula
 import torch
 
 from scripts.build_submission import collect_model_outputs, run_evidence_items
-from src.report_evidence import REPORT_EVIDENCE_PREFIX, report_evidence_fingerprint
+from src.report_evidence import PAIRED_EVIDENCE_PREFIX, REPORT_EVIDENCE_PREFIX, report_evidence_fingerprint
 
 MODELS = {'vae': 'Latent VAE', 'diffusion': 'Latent diffusion', 'flow': 'Latent flow matching'}
 PAGE = (8.27, 11.69)
@@ -188,6 +189,75 @@ def read_core_comparison(path):
     return scores
 
 
+# Order is shared with the registered suites and the paired results table.
+PAIRS = {
+    'V': ('vae', 'vae', ('β 0.50', 'β 0.35', 'β 0.20')),
+    'F': ('flow', 'heun', ('μ 0', 'μ −0.5', 'μ +0.5')),
+    'D': ('diffusion', 'ddim', ('8, 4', '16, 8, 4')),
+    'SF': ('flow', 'heun', ('quadratic_noise', 'power_heun_150', 'power_heun_250')),
+    'SD': ('diffusion', 'ddim', ('leading', 'power_ddim_085', 'power_ddim_115')),
+}
+
+
+def paired_results(rows):
+    """Recompute the two-seed decisions and bind grid trials to selected parents."""
+    results, winners, checkpoints = {}, {}, {}
+    if len(rows) != 28 or len({r['reference_sha256'] for r in rows}) != 1:
+        raise ValueError('Expected 28 paired results on one reference')
+    for prefix, (family, sampler, labels) in PAIRS.items():
+        grid = prefix.startswith('S')
+        seeds = [714159, 814159] if grid else [514159, 614159]
+        candidates = []
+        for i, label in enumerate(labels):
+            key = f'{prefix}{i:02d}'
+            pair = sorted((r for r in rows if r['trial'] == key), key=lambda r: r['seed'])
+            spacing = label if grid else ('quadratic_noise' if prefix == 'F' else 'leading')
+            if ([r['seed'] for r in pair] != seeds or
+                    any(r['family'] != family or r['sampler'] != sampler or r['spacing'] != spacing
+                        or r['status'] != 'COMPLETED' or r['count'] != 2000 or r['updates'] != 20000
+                        or r['nfe'] != (1 if family == 'vae' else 50)
+                        or not math.isfinite(r['fid']) or r['fid'] < 0 for r in pair)):
+                raise ValueError(f'Invalid paired evaluation for {key}')
+            checkpoint = pair[0]['checkpoint_sha256']
+            if (pair[1]['checkpoint_sha256'] != checkpoint or
+                    (grid and checkpoint != checkpoints[winners[prefix[1:]]]) or
+                    (not grid and checkpoint in checkpoints.values())):
+                raise ValueError(f'Checkpoint mismatch for {key}')
+            checkpoints[key] = checkpoint
+            scores = [r['fid'] for r in pair]
+            if i == 0:
+                baseline = scores
+            elif all(x < y for x, y in zip(scores, baseline, strict=True)):
+                candidates.append((sum(scores), key))
+            results[key] = (label, *scores, sum(scores)/2)
+        winners[prefix] = min(candidates)[1] if candidates else prefix+'00'
+    if winners != {'V':'V01', 'F':'F01', 'D':'D01', 'SF':'SF00', 'SD':'SD01'}:
+        raise ValueError('Paired evidence disagrees with selected release')
+    return results, winners
+
+
+def paired_page(data):
+    scores, winners = data['paired']
+    fig = page('Development comparisons on the training split')
+    y = paragraph(fig, .88, 'Each model trained on 58,000 images for 20,000 updates with seed 20261213. '
+                  'Each score compares 2,000 generated images against the same 2,000 held-out training images. '
+                  'A candidate had to lower FID on both seeds. We chose the lowest qualifying mean.')
+    def rows(grid):
+        return [(key, label, f'{a:.2f}', f'{b:.2f}', f'{mean:.2f}', 'yes' if key in winners.values() else '')
+                for key,(label,a,b,mean) in scores.items() if key.startswith('S') == grid]
+    xs = (.075,.18,.45,.58,.71,.82)
+    y = paragraph(fig, y, 'V varies the VAE KL weight, F the mean of the Gaussian before the time sigmoid, '
+                  'and D the U-Net attention resolutions. Each 00 row is the control.')
+    y = table(fig, y, xs, ('Trial','Setting','514159','614159','Mean','Used'), rows(False), .026)-.014
+    y = paragraph(fig, y, 'Grid trials reuse the selected EMA for Flow (SF, 25 Heun steps) or diffusion '
+                  '(SD, 50 DDIM steps). Every grid used 50 network calls per image and fresh seeds.')
+    y = table(fig, y, xs, ('Trial','Spacing','714159','814159','Mean','Used'), rows(True), .026)-.014
+    paragraph(fig, y, 'Both alternative Flow grids raised FID. The DDIM exponent 0.85 reduced mean FID '
+              'by 3.20. One training seed leaves initialization variability unmeasured. F01 resumed at '
+              'update 3,000 after an interruption. Its earlier log ends at 2,100.')
+    return fig
+
+
 def gather(root, followup, core_evidence):
     models = {}
     identities = set()
@@ -231,6 +301,17 @@ def gather(root, followup, core_evidence):
         }
     if len(identities)!=1:
         raise ValueError('All models must use the same final FID reference')
+    if followup.is_file():
+        from src.config import load_config
+        for family, model in models.items():
+            preset = Path(__file__).resolve().parents[1]/'configs/submission'/f'tri_{family}.yaml'
+            if model['config'] != load_config(preset) or model['sampling'] != model['config']['sampling']:
+                raise ValueError(f'{family}: paired release preset differs from recorded settings')
+        paired_bytes = followup.read_bytes()
+        return {'models':models, 'paired':paired_results(json.loads(paired_bytes)),
+                'paired_sha256':hashlib.sha256(paired_bytes).hexdigest(), 'evidence_digests':digests}
+    if core_evidence is None:
+        raise ValueError('Historical report requires core evidence')
     development, diagnostic = read_development(followup)
     return {'models':models, 'development':development, 'diagnostic':diagnostic,
             'core_comparison': read_core_comparison(core_evidence),
@@ -254,13 +335,16 @@ def methods(data):
         f"Reparameterization trains (squared latent error + β KL) / 4096 with β={m['vae']['beta']} "
         f"and {m['vae']['kl_warmup_steps']:,} KL warmup updates. "
         'Generation uses a single latent decoder call.')
+    sizes = data['models']['diffusion']['config']['model'].get('attention_resolutions', [8,4])
+    attention = ', '.join(f'{n} × {n}' for n in sizes)
+    mu = data['models']['flow']['config'].get('flow',{}).get('logit_mean', 0)
     y=section(fig,y,'Latent diffusion',
         'The time-conditioned residual U-Net uses widths 160/320/480 and self-attention at '
-        '8 × 8 and 4 × 4. It predicts epsilon with plain MSE across a 1,000-step cosine '
+        f'{attention}. It predicts epsilon with plain MSE across a 1,000-step cosine '
         'schedule. DDIM samples normalized latents without clipping.')
     y=section(fig,y,'Latent flow matching',
         'A width-512, 10-block Transformer uses 2 × 2 patches, 64 tokens and timestep-conditioned '
-        'residual modulation. Training draws logit-normal times and predicts noise minus data along '
+        f'residual modulation. Training draws t = sigmoid(N({mu}, 1)) and predicts noise minus data along '
         'the straight path. Generation integrates from the noise endpoint at 1 to data at 0.')
     seeds = ', '.join(str(seed) for seed in sorted({run['interpolation_seed'] for run in data['models'].values()}))
     y=section(fig,y,'8×10 Gaussian interpolation',
@@ -271,7 +355,7 @@ def methods(data):
     section(fig,y,'Implementation and reused components',
         'The three generators were initialized randomly and trained in TriFace. Diffusers supplies '
         'the linked frozen FLUX autoencoder and the development DPM-Solver++ scheduler. Clean-fid '
-        'supplies the evaluation feature extractor. OpenAI Codex assisted with implementation, '
+        'supplies the evaluation feature extractor. Codex and Claude Code assisted with implementation, '
         'validation, experiment execution and report preparation.')
     return fig
 
@@ -301,6 +385,9 @@ def measurements(data):
         f"Flow used {models['flow']['nfe']} evaluations and {models['flow']['generation_seconds']:.1f} seconds. "
         f"Diffusion used {models['diffusion']['nfe']} and {models['diffusion']['generation_seconds']:.1f} seconds.")
     y=section(fig,y,'Checkpoint selection',
+        'We used the final EMA at each planned update count. The development split determined '
+        'the VAE KL weight, diffusion attention resolutions, Flow time distribution and sampling grids. '
+        'All settings were fixed before test evaluation.' if 'paired' in data else
         'The submitted generator weights are EMA at each planned final update. VAE geometry and '
         'Flow step spacing were selected on the development split before running final FID. '
         'Diffusion uses the previously selected 200,000-update plain-MSE run.')
@@ -316,6 +403,8 @@ def measurements(data):
 
 
 def experiments(data):
+    if 'paired' in data:
+        return paired_page(data)
     fig=page('Controlled development comparisons')
     d=data['development']
     row=lambda label, names: (label, *(f"{d[n]['mean']:.2f}" for n in names))
@@ -416,8 +505,7 @@ def training_curves(data):
         axes[2].axvline(step / 1000, color='black', linestyle='--', linewidth=1)
     warmup = data['models']['vae']['config']['vae']['kl_warmup_steps']
     y = paragraph(fig, .28, f'VAE loss is reconstruction MSE plus beta times KL / 4096. '
-                  f'Beta warms up over the first {warmup:,} updates. The dashed diffusion line marks '
-                  'the recorded resume. TensorBoard restart events are purged before plotting.')
+                  f'Beta warms up over the first {warmup:,} updates. TensorBoard restart events are purged before plotting.')
     paragraph(fig, y, 'The curves show optimization on the fitting split. Held-out comparisons and '
               'final image quality are assessed using the evaluation results on pages 2 and 3. '
               'The plotted values and resume locations are checked against the archived run logs.')
@@ -435,6 +523,8 @@ def write_report(root, followup, output, *, core_evidence):
         metadata = {'Title':'TriFace · Unconditional Face Generation',
                     'Keywords': REPORT_EVIDENCE_PREFIX + report_evidence_fingerprint(data['evidence_digests']),
                     'CreationDate': None, 'ModDate': None}
+        if 'paired_sha256' in data:
+            metadata['Subject'] = PAIRED_EVIDENCE_PREFIX + data['paired_sha256']
         with PdfPages(draft,metadata=metadata) as pdf:
             figures=[methods(data),measurements(data),experiments(data)]
             figures.extend(diagnostic_page(family,run) for family,run in data['models'].items())
@@ -457,7 +547,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--evidence-root', type=Path, required=True)
     parser.add_argument('--development-evidence', type=Path, required=True)
-    parser.add_argument('--core-evidence', type=Path, required=True, help='Verified core finalist comparison JSON')
+    parser.add_argument('--core-evidence', type=Path, help='Core finalist JSON for historical development directories')
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
     print(write_report(args.evidence_root, args.development_evidence, args.out, core_evidence=args.core_evidence))

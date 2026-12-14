@@ -1,0 +1,9 @@
+# Install in configs/experiments. A dotted override cannot introduce z_resolution.
+extends: ../dev_vae.yaml
+model:
+  z_resolution: 8
+  z_channels: 32
+vae:
+  beta: 0.5
+  beta_start: 0.0
+  kl_warmup_steps: 5000

@@ -1,4 +1,6 @@
 """Deterministic timing and comparison oracles; GPU measurements use the benchmark CLI."""
+import csv
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -105,3 +107,26 @@ def test_collect_groups_by_exact_reference_and_keeps_failed_or_tampered_rows(mon
     timed = analysis._result_row(plan, trial, base)
     assert updated['group'] != timed['group']
     assert analysis._result_row(plan, trial, {**base, 'training_seconds': 7200.})['status'] == 'UNMATCHED_TIME'
+
+
+def test_spacing_is_reported_without_splitting_the_equal_nfe_group(tmp_path):
+    cfg = {'training': {'micro_batch': 2, 'accumulation': 4}, 'seed': 9}
+    plan = {'suite_id': 'grid', 'tag': 'quality', 'suite': {}, 'strategy': 'sampler_only'}
+    result = {'model': 'flow', 'cache_fingerprint': 'a' * 64, 'reference_sha256': 'b' * 64,
+              'reference_sidecar_sha256': 'c' * 64, 'checkpoint_sha256': 'd' * 64, 'count': 2000,
+              'precision_used': 'torch.bfloat16', 'actual_nfe': 50, 'evaluator_settings': {}, 'updates': 20_000,
+              'fid': 15., 'generation_seconds': 200., 'training_seconds': 3600., 'parameters': 50,
+              'peak_gpu_bytes': 1, 'seed': 17}
+    names = ['quadratic_noise', 'power_heun_150', 'power_heun_250']
+    rows = [analysis._result_row(plan, {'id': name, 'config': cfg, 'evals': [{'seed': 17}]},
+                                 {**result, 'effective_sampling': {'sampler': 'heun', 'steps': 25, 'spacing': name}})
+            for name in names]
+    assert len(analysis.comparison_groups(rows)) == 1
+    report = analysis.export_report(rows, tmp_path / 'comparison')
+    with (report / 'results.csv').open(newline='', encoding='utf-8') as stream:
+        assert [row['spacing'] for row in csv.DictReader(stream)] == names
+    assert [json.loads(line)['spacing'] for line in (report / 'results.jsonl').read_text().splitlines()] == names
+    table = [[cell.strip() for cell in line.strip('|').split('|')]
+             for line in (report / 'comparison.md').read_text().splitlines() if line.startswith('|')]
+    column = table[0].index('Spacing')
+    assert [row[column] for row in table[2:]] == names

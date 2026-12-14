@@ -129,3 +129,23 @@ def test_report_methods_describe_eight_by_ten_interpolation(tmp_path):
     assert '20270101' in content and 'eight independent Gaussian endpoint pairs' in content
     assert 'ten evenly spaced positions' in content
     assert 'cos(πu/2) a + sin(πu/2) b' in content
+
+
+def test_paired_release_requires_verified_pairs_and_frozen_parents():
+    from pathlib import Path
+    from scripts.build_report import paired_results, paired_page
+    import matplotlib.pyplot as plt
+    source = Path(__file__).resolve().parents[1]/'docs/validation/paired_development.json'
+    rows = json.loads(source.read_text())
+    paired = paired_results(rows)
+    assert paired[1]['SD'] == 'SD01' and paired[1]['SF'] == 'SF00'
+    page = paired_page({'paired':paired})
+    assert min(t.get_position()[1] for t in page.texts) > .035
+    plt.close(page)
+    with pytest.raises(ValueError):
+        paired_results(rows[:-1])
+    for key, field, value in [('SF01','checkpoint_sha256','a'*64), ('SD01','nfe',51),
+                              ('V01','fid',999), ('F01','seed',1), ('D01','status','FAILED')]:
+        changed = [dict(r, **{field:value}) if r['trial']==key else r for r in rows]
+        with pytest.raises(ValueError):
+            paired_results(changed)

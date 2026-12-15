@@ -1,14 +1,22 @@
 # TriFace 실행 검증
 
-## 제출 릴리스 검증
+## 최종 제출 릴리스 검증
 
-spatial8 릴리스의 최종 clean-fid 결과는 모델별로 검증된 평가 PNG 10,000장과 과제 링크의 FFHQ 테스트 참조(`60000–69999`)에 연결된다. 보고서와 ZIP은 이 증거에서 만들며 보고서 지문, 샘플 PNG 60장, 체크포인트 3개, 학습 로그와 진단을 함께 검사한다.
+정본 제출 설정(`configs/submission/{vae,diffusion,flow}.yaml`)은 단일 RTX 5090에서 full-60k 잠재 캐시(`00000–59999`)로 무작위 초기화부터 학습하고, 과제 링크의 FFHQ 테스트 원본(`60000–69999`) 10,000장 통계와 `clean-fid`(`clean` 모드, 표준 Inception-v3)로 평가했다.
 
-기존 Flow 체크포인트의 생성 매니페스트 재현 검증은 RTX 5090에서 같은 정성평가 이미지 20장을 만들고 SHA-256 및 실제 50 NFE를 확인한다. 보고서의 곡선은 TensorBoard 재개 이벤트를 반영하고 학습 JSONL과 대조한다. [제출 릴리스 재현](../submissions/README.md)
+| 모델 | 정본 설정 | 파라미터 (상한) | 업데이트 | 추론 솔버 (실제 NFE) | 최종 10k FID |
+|---|---|---:|---:|---|---:|
+| Latent VAE | `configs/submission/vae.yaml` | 45,495,688 (≤ 50M) | 100,000 | 1-pass decoder (1) | **127.91** |
+| Latent Diffusion | `configs/submission/diffusion.yaml` | 77,555,252 (≤ 80M) | 200,000 | `dpmpp2m` 50 `linspace` (50) | **25.77** |
+| Latent Flow Matching | `configs/submission/flow.yaml` | 48,845,016 (≤ 50M) | 150,000 | `ab2` 50 `quadratic_noise` (50) | **13.39** |
 
-## 개발 실행 기준 — 2026-12-01
+- 보고서(`submissions/report.pdf`, 8쪽, 11pt 본문)와 5종 ZIP 아카이브(`submissions/packages/`)는 검증된 10,000장 FID PNG, 독립 20장 정성 PNG, 체크포인트 3개, TensorBoard/JSONL 학습 로그, 8×10 보간·최근접 8쌍 진단 및 최종 FID 영수증의 SHA-256 지문을 교차 검증한다.
+- CPU 회귀 테스트(`python -m pytest -q`): 전체 **285 passed** (설정, 모델 상한/초기화, 수치/정규화, 재개, 50-NFE 솔버, clean-fid 평가, 보고서 및 제출 패키징 검증). [최신 pytest 기록](validation/pytest.txt)
+- 설정 감사(`python scripts/audit_config.py`): 기본 preset (`configs/{vae,diffusion,flow}.yaml`) 및 최종 제출 preset (`configs/submission/{vae,diffusion,flow}.yaml`) 모두 파라미터 상한·NFE·effective batch 검증 통과.
 
-실행 검증은 소스 `84f848b`를 기준으로 수행했다. CPU 회귀는 CUDA를 숨긴 Python 3.12.13, PyTorch 2.8.0+cu128 및 diffusers 0.35.1에서 실행했다. CUDA 검증은 물리 GPU0의 RTX 5090 UUID만 노출했다.
+## 이전 탐색 기준선 검증 기록 (2026-12-01)
+
+초기 기준선 탐색(`spatial8` 릴리스: 최종 10k FID VAE 163.19, Diffusion 41.20, Flow 32.29; 프리셋은 `configs/experiments/historical/`에 보관) 단계에서 수행한 인프라·재개·매니페스트 재현 검증 기록이다. CPU 회귀는 Python 3.12.13, PyTorch 2.8.0+cu128 및 diffusers 0.35.1에서 실행했다.
 
 | 항목 | 결과 | 실행 범위 |
 |---|---|---|

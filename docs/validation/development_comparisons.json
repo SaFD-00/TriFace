@@ -1,0 +1,236 @@
+{
+  "kind": "development_comparisons",
+  "scope": "internal_held_out_training_split_2000_only",
+  "train_count": 58000,
+  "validation_count": 2000,
+  "seed": 514159,
+  "cache_fingerprint": "f472dbc7ed2c591aa994f4e280ddb6d4725dd896ea8ce573afbcee08fd34a9a1",
+  "reference_stats_sha256": "f270bd0653bd4abf496b44a6042beb9d61d89438028630d756f0343e87460c3d",
+  "vae": [
+    {
+      "label": "global_style z=64, beta=0.01 (selected)",
+      "steps": 15000,
+      "parameters": 45495688,
+      "nfe": 1,
+      "fid_514159": 142.1614
+    },
+    {
+      "label": "global_style z=64, beta=0.02",
+      "steps": 15000,
+      "parameters": 45495688,
+      "nfe": 1,
+      "fid_514159": 144.3358
+    },
+    {
+      "label": "global_style z=64, beta=0.005",
+      "steps": 15000,
+      "parameters": 45495688,
+      "nfe": 1,
+      "fid_514159": 147.39
+    },
+    {
+      "label": "global_style z=80, beta=0.01",
+      "steps": 15000,
+      "parameters": 45634984,
+      "nfe": 1,
+      "fid_514159": 151.1086
+    },
+    {
+      "label": "global_style z=64, beta=0.05",
+      "steps": 15000,
+      "parameters": 45495688,
+      "nfe": 1,
+      "fid_514159": 163.849
+    },
+    {
+      "label": "global_transformer z=64, beta=0.05",
+      "steps": 15000,
+      "parameters": 45934128,
+      "nfe": 1,
+      "fid_514159": 174.4204
+    },
+    {
+      "label": "global_style decoder dropout=0.05",
+      "steps": 15000,
+      "parameters": 49223848,
+      "nfe": 1,
+      "fid_514159": 189.8027
+    }
+  ],
+  "flow": [
+    {
+      "label": "LightningDiT p=1 d480 skip, mu=-0.5 (selected)",
+      "steps": 20000,
+      "parameters": 48845016,
+      "nfe": 50,
+      "fid_514159": 36.3932
+    },
+    {
+      "label": "LightningDiT p=1 d480 skip, mu=-0.8",
+      "steps": 20000,
+      "parameters": 48845016,
+      "nfe": 50,
+      "fid_514159": 37.2669
+    },
+    {
+      "label": "LightningDiT p=1 d512 no-skip, mu=-0.5",
+      "steps": 20000,
+      "parameters": 47879184,
+      "nfe": 50,
+      "fid_514159": 39.1007
+    },
+    {
+      "label": "LightningDiT p=1 d480 skip, mu=0.0",
+      "steps": 20000,
+      "parameters": 48845016,
+      "nfe": 50,
+      "fid_514159": 39.5615
+    },
+    {
+      "label": "LightningDiT p=1 d480 skip, lr=2e-4 wd=0.01",
+      "steps": 20000,
+      "parameters": 48845016,
+      "nfe": 50,
+      "fid_514159": 40.1918
+    }
+  ],
+  "flow_solvers": [
+    {
+      "label": "ab2 50 quadratic_noise (selected)",
+      "sampler": "ab2",
+      "steps": 50,
+      "spacing": "quadratic_noise",
+      "fid_514159": 35.2424
+    },
+    {
+      "label": "ab2 50 shift_s2",
+      "sampler": "ab2",
+      "steps": 50,
+      "spacing": "shift_s2",
+      "fid_514159": 35.3178
+    },
+    {
+      "label": "heun 25 power_heun_150",
+      "sampler": "heun",
+      "steps": 25,
+      "spacing": "power_heun_150",
+      "fid_514159": 35.934
+    },
+    {
+      "label": "ab3 50 quadratic_noise",
+      "sampler": "ab3",
+      "steps": 50,
+      "spacing": "quadratic_noise",
+      "fid_514159": 36.3459
+    },
+    {
+      "label": "heun 25 quadratic_noise",
+      "sampler": "heun",
+      "steps": 25,
+      "spacing": "quadratic_noise",
+      "fid_514159": 36.3932
+    },
+    {
+      "label": "midpoint 25 quadratic_noise",
+      "sampler": "midpoint",
+      "steps": 25,
+      "spacing": "quadratic_noise",
+      "fid_514159": 36.5777
+    }
+  ],
+  "diffusion": [
+    {
+      "label": "edm_unet b=3 shift=-0.5 lr=4e-4 d=0.05 (selected)",
+      "steps": 20000,
+      "parameters": 77555252,
+      "nfe": 50,
+      "fid_514159": 54.6324
+    },
+    {
+      "label": "edm_unet b=2 shift=-0.5 lr=4e-4 d=0.05",
+      "steps": 20000,
+      "parameters": 76069492,
+      "nfe": 50,
+      "fid_514159": 55.4692
+    },
+    {
+      "label": "edm_unet b=2 cos lr=4e-4 d=0.10",
+      "steps": 20000,
+      "parameters": 76069492,
+      "nfe": 50,
+      "fid_514159": 56.6897
+    },
+    {
+      "label": "edm_unet b=2 shift=-0.5 lr=3e-4 d=0.05",
+      "steps": 20000,
+      "parameters": 76069492,
+      "nfe": 50,
+      "fid_514159": 57.1913
+    },
+    {
+      "label": "edm_unet b=3 cos lr=3e-4 d=0.10",
+      "steps": 20000,
+      "parameters": 77555252,
+      "nfe": 50,
+      "fid_514159": 57.5408
+    },
+    {
+      "label": "edm_unet b=2 cos lr=3e-4 d=0.05",
+      "steps": 20000,
+      "parameters": 76069492,
+      "nfe": 50,
+      "fid_514159": 57.6187
+    },
+    {
+      "label": "edm_unet b=2 cos lr=2e-4 d=0.05 (dpmpp2m)",
+      "steps": 20000,
+      "parameters": 76069492,
+      "nfe": 50,
+      "fid_514159": 63.5794
+    },
+    {
+      "label": "edm_unet b=2 cos p2(0.5) (dpmpp2m)",
+      "steps": 20000,
+      "parameters": 76069492,
+      "nfe": 50,
+      "fid_514159": 74.5349
+    },
+    {
+      "label": "edm_unet b=2 cos soft_min_snr(5) (dpmpp2m)",
+      "steps": 20000,
+      "parameters": 76069492,
+      "nfe": 50,
+      "fid_514159": 79.034
+    }
+  ],
+  "diffusion_solvers": [
+    {
+      "label": "dpmpp2m 50 linspace (selected)",
+      "sampler": "dpmpp2m",
+      "steps": 50,
+      "spacing": "linspace",
+      "fid_514159": 63.5794
+    },
+    {
+      "label": "ddim 50 power_ddim_085",
+      "sampler": "ddim",
+      "steps": 50,
+      "spacing": "power_ddim_085",
+      "fid_514159": 67.4166
+    },
+    {
+      "label": "ddim 50 leading",
+      "sampler": "ddim",
+      "steps": 50,
+      "spacing": "leading",
+      "fid_514159": 70.5392
+    },
+    {
+      "label": "dpmpp2m_karras 50 power_ddim_085",
+      "sampler": "dpmpp2m_karras",
+      "steps": 50,
+      "spacing": "power_ddim_085",
+      "fid_514159": 76.742
+    }
+  ]
+}

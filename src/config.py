@@ -160,8 +160,10 @@ def apply_overrides(cfg, overrides):
     _validate_fields(result, _default_registry())
     if {'flow.logit_mean', 'flow.logit_std'} & overrides.keys() and result['flow']['time_distribution'] != 'logit_normal':
         raise ValueError('Inactive flow logit parameters require flow.time_distribution=logit_normal')
-    if 'diffusion.cosine_s' in overrides and result['diffusion']['schedule'] != 'cosine':
+    if 'diffusion.cosine_s' in overrides and result['diffusion']['schedule'] not in ('cosine', 'shifted_cosine'):
         raise ValueError('Inactive diffusion.cosine_s requires a cosine schedule')
+    if 'diffusion.logsnr_shift' in overrides and result['diffusion']['schedule'] != 'shifted_cosine':
+        raise ValueError('Inactive diffusion.logsnr_shift requires a shifted_cosine schedule')
     if 'sampling.spacing' in overrides:
         from .sampling import supports_explicit_spacing
 
@@ -199,11 +201,38 @@ def _validate_architecture(cfg):
             raise ValueError('model.dim must be divisible by 4 and model.heads')
         if 16 % model['patch_size']:
             raise ValueError('model.patch_size must divide 16')
+        if model.get('arch', 'dit') == 'lightning_dit' and (model['dim'] // heads) % 4:
+            raise ValueError('lightning_dit requires head_dim (dim // heads) divisible by 4')
         return
 
+    if name == 'vae':
+        arch = model.get('arch', 'spatial')
+        if arch == 'spatial':
+            channels = model['channels']
+            if len(channels) != 3:
+                raise ValueError('VAE model.channels must contain three levels')
+            if channels[-1] % heads:
+                raise ValueError('model.heads must divide each attention width')
+            return
+        if arch == 'global_style':
+            enc = model.get('enc_channels') or [128, 224, 320]
+            dec = model.get('dec_channels') or [512, 384, 256]
+            if len(enc) != 3 or len(dec) != 3:
+                raise ValueError('global_style VAE requires 3 encoder and 3 decoder levels')
+            if any(w % heads for w in (*enc[1:], *dec)):
+                raise ValueError('model.heads must divide each attention width')
+            return
+        if arch == 'global_transformer':
+            enc = model.get('enc_channels') or [128, 192, 256]
+            dec_dim = model.get('dec_dim', 512)
+            if len(enc) != 3:
+                raise ValueError('global_transformer VAE requires 3 encoder levels')
+            if any(w % heads for w in enc[1:]) or dec_dim % heads or (dec_dim // heads) % 4:
+                raise ValueError('global_transformer VAE requires heads to divide widths and head_dim divisible by 4')
+            return
+        raise ValueError(f'Unknown VAE arch: {arch}')
+
     channels = model['channels']
-    if name == 'vae' and len(channels) != 3:
-        raise ValueError('VAE model.channels must contain three levels')
     if name == 'diffusion' and not 2 <= len(channels) <= 5:
         raise ValueError('Diffusion model.channels must contain two to five levels')
     active = [channels[-1]]

@@ -1,4 +1,4 @@
-extends: flow.yaml
+extends: spatial8_flow.yaml
 run_name: tri_f01_20261214
 flow:
   logit_mean: -0.5

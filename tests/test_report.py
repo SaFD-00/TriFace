@@ -149,3 +149,54 @@ def test_paired_release_requires_verified_pairs_and_frozen_parents():
         changed = [dict(r, **{field:value}) if r['trial']==key else r for r in rows]
         with pytest.raises(ValueError):
             paired_results(changed)
+
+
+def test_canonical_report_pages_render_within_bounds(tmp_path):
+    from pathlib import Path
+    import matplotlib.pyplot as plt
+    from scripts.build_report import development_comparisons_page
+    from src.config import load_config
+
+    root = Path(__file__).resolve().parents[1]
+    dev_comp = json.loads((root / 'docs/validation/development_comparisons.json').read_text())
+    dev_fig = development_comparisons_page({'dev_comparisons': dev_comp})
+    assert min(t.get_position()[1] for t in dev_fig.texts) > 0.04
+    plt.close(dev_fig)
+
+    models = {
+        family: {
+            'interpolation_seed': 20270101,
+            'config': load_config(root / f'configs/submission/{family}.yaml'),
+            'sampling': load_config(root / f'configs/submission/{family}.yaml')['sampling'],
+        }
+        for family in ('vae', 'diffusion', 'flow')
+    }
+    m_fig = methods({'models': models, 'dev_comparisons': dev_comp})
+    assert min(t.get_position()[1] for t in m_fig.texts) > 0.035
+    output = tmp_path / 'methods.pdf'
+    with PdfPages(output) as pdf:
+        pdf.savefig(m_fig)
+    plt.close(m_fig)
+    content = ' '.join(PdfReader(output).pages[0].extract_text().split())
+    assert '1D global' in content and 'LightningDiT' in content and 'ADM/EDM2-style' in content
+    assert '8×10 Gaussian interpolation' in content and 'cos(πu/2) a + sin(πu/2) b' in content
+
+    curve = [(1, .9), (2, .8)]
+    tc_data = {
+        'dev_comparisons': dev_comp,
+        'models': {
+            'vae': {'curves': {k: curve for k in ('loss', 'reconstruction_mse', 'kl_per_input_element',
+                                                  'beta', 'posterior_std_mean')},
+                    'config': {'vae': {'kl_warmup_steps': 10000}}},
+            'diffusion': {'curves': {'epsilon_mse': curve}, 'resumes': []},
+            'flow': {'curves': {'velocity_mse': curve}},
+        },
+    }
+    tc_fig = training_curves(tc_data)
+    assert min(t.get_position()[1] for t in tc_fig.texts) > 0.04
+    tc_out = tmp_path / 'curves.pdf'
+    with PdfPages(tc_out) as pdf:
+        pdf.savefig(tc_fig)
+    plt.close(tc_fig)
+    tc_text = ' '.join(PdfReader(tc_out).pages[0].extract_text().split())
+    assert 'Generalization and overfitting check' in tc_text and '120,000 distinct training views' in tc_text

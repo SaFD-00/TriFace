@@ -27,7 +27,7 @@ def diffusion_checkpoint(tmp_path):
 
 @pytest.fixture
 def legacy_flow_checkpoint(tmp_path):
-    cfg = load_config(ROOT / 'configs/submission/flow.yaml')
+    cfg = load_config(ROOT / 'configs/experiments/historical/spatial8_flow.yaml')
     cfg['model'].update(dim=32, depth=1, heads=4)
     cfg['sampling']['spacing'] = 'leading'
     return write_checkpoint(tmp_path / 'final.pt', cfg, train_count=60000)
@@ -96,7 +96,7 @@ def test_explicit_inapplicable_spacing_is_rejected(family, overrides):
 
 
 def test_flow_quadratic_noise_spacing_keeps_fifty_heun_calls():
-    cfg = load_config(ROOT / 'configs/submission/flow.yaml', stage='final_preflight')
+    cfg = load_config(ROOT / 'configs/experiments/historical/spatial8_flow.yaml', stage='final_preflight')
     assert cfg['sampling']['spacing'] == 'quadratic_noise'
     calls = []
 
@@ -209,7 +209,7 @@ def power_release(tmp_path, monkeypatch):
 
     def generate(spacing):
         family = 'diffusion' if 'ddim' in spacing else 'flow'
-        cfg = load_config(ROOT / f'configs/submission/{family}.yaml')
+        cfg = load_config(ROOT / f'configs/experiments/historical/spatial8_{family}.yaml')
         small = ({'channels': [16, 16], 'blocks': 1, 'heads': 4, 'attention_resolutions': [8]}
                  if family == 'diffusion' else {'dim': 32, 'depth': 1, 'heads': 4})
         cfg['model'].update(small)
@@ -258,7 +258,7 @@ def test_altered_power_manifest_is_rejected_before_model_allocation(
 @pytest.mark.parametrize('spacing', ['power_heun_150', 'power_heun_250'])
 def test_euler_override_of_inherited_power_grid_uses_uniform_time(tmp_path, spacing):
     preset = tmp_path / 'flow.yaml'
-    original = load_config(ROOT / 'configs/submission/flow.yaml', (f'sampling.spacing={spacing}',))
+    original = load_config(ROOT / 'configs/experiments/historical/spatial8_flow.yaml', (f'sampling.spacing={spacing}',))
     preset.write_text(json.dumps(original))
     overrides = ('sampling.sampler=euler', 'sampling.steps=50')
     cfg = load_config(preset, overrides, stage='final_preflight')

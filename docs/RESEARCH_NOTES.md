@@ -2,9 +2,9 @@
 
 이 파일은 `.claude/references/project_final.pdf`의 필수 조건을 바탕으로 TriFace에 적용한 방법과 초기 하이퍼파라미터의 근거를 설명한다. 문헌의 결과는 논문 자체의 실험 조건에 해당한다. 각 [R번호]의 원문 링크는 루트 `REFERENCES.md`에 있다.
 
-## 1. 기본 preset과 제출 preset
+## 1. 최종 제출 preset과 기본 preset
 
-표는 `configs/{vae,diffusion,flow}.yaml`의 기본값이다. `configs/submission/`의 VAE는 32×8×8 공간 bottleneck과 β=0.5를 쓰며, diffusion은 Min-SNR 가중치를 끈 epsilon MSE를 쓴다. Flow는 400,000번 업데이트하고 25 full Heun steps에 `quadratic_noise` 간격을 쓴다. 세 제출 preset의 파라미터 수와 실제 NFE는 아래 상한 안에 있다.
+최종 제출에 사용하는 정본 설정은 `configs/submission/{vae,diffusion,flow}.yaml`이다. 아래 표는 `configs/{vae,diffusion,flow}.yaml`의 초기 기본 출발점이며, 개발 비교를 거쳐 채택한 최종 제출 아키텍처·스케줄·50-NFE 솔버는 [9절](#9-최종-제출-아키텍처스케줄50-nfe-솔버-configssubmissionyaml)에 정리한다. 초기 탐색에서 시도했던 `spatial8`(32×8×8 공간 VAE, 64.11M U-Net, `patch=2` DiT) 및 `tri_*` 설정은 `configs/experiments/historical/`에 기록용으로 남아 있다. 모든 preset의 파라미터 수와 실제 NFE는 아래 상한 안에 있다.
 
 | 설정 | Latent VAE | Latent Diffusion | Latent Flow Matching |
 |---|---|---|---|
@@ -127,3 +127,18 @@ Microbatch32가 메모리에 맞지 않으면 microbatch16/accumulation16으로 
 CPU에서 기본 모델의 parameter cap/forward/backward/update, 수식의 reduction, 정규화 역변환, DDIM oracle, Flow ODE 방향, NFE, independent initialization, RNG-resume 동등성, 이미지 hash 검사를 실행했다. 정확한 결과는 `docs/VALIDATION.md`에 기록한다.
 
 실제 FFHQ 학습, FLUX 실행, CUDA mixed precision, TensorBoard 기록과 clean-fid 검증 범위는 `docs/VALIDATION.md`에서 확인한다. TriFace의 최종 FID는 전체 학습 후 지정 FFHQ 테스트 통계와 정확한 제출 PNG로 계산한다.
+
+## 9. 최종 제출 아키텍처·스케줄·50-NFE 솔버 (`configs/submission/*.yaml`)
+
+과제 제약(무조건부 표준정규 입력, 동결 `diffusers/FLUX.1-vae`, 50M/80M/50M 파라미터 상한, 1/50/50 NFE 상한, pure $\beta$-VAE / pure $\epsilon$-pred / straight-path flow)을 100% 유지하면서 내부 58k/2k 개발 비교를 거쳐 채택한 최종 제출 설정은 다음과 같다.
+
+| 모델 | 최종 제출 프리셋 | 핵심 연구 기반 설계 | 파라미터 수 | 추론 솔버 (NFE) |
+|---|---|---|---|---|
+| Latent VAE | `configs/submission/vae.yaml` | `global_style` [R14,R20]: 비대칭 인코더(`128/192/256`) → 1D 전역 Gaussian `z_dim=64`, 4-layer StyleMappingMLP + AdaGN 4×4→16×16 QK-Norm 디코더(`480/352/224`), `β=0.01`, `kl_warmup=10k` | 45,495,688 (≤50M) | 1-pass decoder (1) |
+| Latent Diffusion | `configs/submission/diffusion.yaml` | `edm_unet` [R4,R15,R16,R20]: `blocks=3` (`176/320/416`), QK-Norm attention(`16,8,4`), ResBlock up/down, 1/√2 skip scaling, `dropout=0.05`, `shifted_cosine (logsnr_shift=-0.5)`, plain unweighted $\epsilon$-MSE | 77,555,252 (≤80M) | `dpmpp2m` 50 `linspace` [R10] (50) |
+| Latent Flow | `configs/submission/flow.yaml` | `lightning_dit` [R7,R8,R9,R17,R18,R19]: `patch_size=1` (256 tokens), `dim=480, depth=11`, 2D RoPE, QK-Norm, SwiGLU, RMSNorm, U-ViT long skip, `logit_mean=-0.5` | 48,845,016 (≤50M) | `ab2` 50 `quadratic_noise` [R21] (50) |
+
+개발 비교 결과(`docs/validation/development_comparisons.json`)에서 확인된 핵심 사실:
+1. **VAE**: 초기 시도인 32×8×8 공간 latent의 사전분포 불일치(prior hole) 대신 1D 전역 `z_dim=64, β=0.01`을 사용해 복원 분산과 생성 분산을 정합시켰으며, 디코더 dropout은 출력 분산을 축소시켜 FID를 크게 악화시키므로 사용하지 않는다.
+2. **Flow**: `patch=1`(256 tokens) + `LightningDiT` + U-ViT long skip 조합이 20k dev-2k FID를 `36.39`까지 낮췄고(초기 `patch=2` DiT 20k dev `121.56` 대비 대폭 개선), 50-step 가변 스텝 2차 Adams-Bashforth (`ab2`, `quadratic_noise`)가 25-step Heun 대비 1.15 FID를 추가 개선(`35.24`)했다.
+3. **Diffusion**: 16채널 FLUX 잠재에서는 고-SNR 가중을 줄이는 `p2`/`soft_min_snr`보다 plain unweighted $\epsilon$-MSE가 일관되게 우수했고, `dpmpp2m (linspace, lambda_min_clipped=-5.1)`이 `ddim` 대비 3.84–6.96 FID 앞섰다. `blocks=3` + `logsnr_shift=-0.5` + `lr=4e-4` + `dropout=0.05` 결합이 20k dev-2k `54.63`을 기록했다.

@@ -4,15 +4,14 @@
 
 ## 10,000장 생성과 FID
 
-모델을 재학습했다면 생성 출력과 참조 통계에는 새 경로를 사용합니다. 아래 명령은 기본 학습 출력 경로를 사용합니다.
+모델을 재학습했다면 생성 출력과 참조 통계에는 새 경로를 사용합니다. 아래 명령은 `configs/submission/{vae,diffusion,flow}.yaml`의 기본 학습 출력 경로(`final`)를 사용합니다.
 
 ```bash
-declare -A RUN=([vae]=final_spatial8 [diffusion]=final [flow]=final_q4)
 REFERENCE=artifacts/inputs/ffhq_fid_reference
 python scripts/make_fid_reference.py --out "$REFERENCE"
 
 for model in vae diffusion flow; do
-  ckpt="submissions/checkpoints/$model/${RUN[$model]}/final.pt"
+  ckpt="submissions/checkpoints/$model/final/final.pt"
   python scripts/sample.py --checkpoint "$ckpt" --purpose fid
   python scripts/sample.py --checkpoint "$ckpt" --purpose qualitative
   python scripts/evaluate_fid.py \

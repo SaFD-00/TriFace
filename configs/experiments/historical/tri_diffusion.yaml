@@ -1,4 +1,4 @@
-extends: diffusion.yaml
+extends: spatial8_diffusion.yaml
 run_name: tri_d01_20261214
 model:
   attention_resolutions:

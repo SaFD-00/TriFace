@@ -1,6 +1,39 @@
 extends: ../diffusion.yaml
-seed: 20261201
+seed: 20261216
+run_name: final
 precision: bf16
 device: cuda:0
+ae:
+  use_slicing: false
+model:
+  arch: edm_unet
+  channels: [176, 320, 416]
+  blocks: 3
+  heads: 8
+  attention_resolutions: [16, 8, 4]
+  dropout: 0.05
 diffusion:
+  schedule: shifted_cosine
+  logsnr_shift: -0.5
   min_snr_gamma: null
+  loss_weighting: default
+training:
+  steps: 200000
+  micro_batch: 256
+  accumulation: 1
+  lr: 0.0004
+  weight_decay: 0.0
+  warmup_steps: 1000
+  lr_schedule: cosine
+  min_lr_ratio: 0.05
+  ema_decay: 0.9997
+  compile: true
+  cudnn_benchmark: true
+  save_every: 10000
+  keep_every: 50000
+  validate_every: 10000
+sampling:
+  sampler: dpmpp2m
+  steps: 50
+  spacing: linspace
+  batch_size: 256

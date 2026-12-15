@@ -74,5 +74,33 @@ https://proceedings.mlr.press/v238/ichikawa24a.html
 https://proceedings.mlr.press/v235/sabour24a.html
 - Motivation for comparing time-grid choices at fixed NFE. TriFace's log-SNR and quadratic grids are development hypotheses.
 
+[R14] Karras, Laine & Aila. **A Style-Based Generator Architecture for Generative Adversarial Networks (StyleGAN).** CVPR 2019.
+https://arxiv.org/abs/1812.04948
+- Motivation for mapping a low-dimensional 1D Gaussian vector z through a style MLP into learned constant canvas modulation (AdaGN) inside the `global_style` Latent VAE decoder (`src/models/vae.py`). No adversarial discriminator, perceptual loss, or truncation trick is used.
+
+[R15] Karras et al. **Elucidating the Design Space of Diffusion-Based Generative Models (EDM)** (NeurIPS 2022, https://arxiv.org/abs/2206.00364) and **Analyzing and Improving the Training Dynamics of Diffusion Models (EDM2)** (CVPR 2024, https://arxiv.org/abs/2312.02696).
+- Motivation for 1/sqrt(2) U-Net skip scaling, residual avgpool/upsample transitions, and cosine LR/EMA tuning in `edm_unet` (`src/models/diffusion.py`). TriFace stays strictly on discrete-time pure epsilon prediction without external preconditioning wrappers.
+
+[R16] Hoogeboom, Heek & Salimans. **simple diffusion: End-to-end diffusion for high resolution images.** ICML 2023.
+https://arxiv.org/abs/2301.11093
+- Motivation for shifting log-SNR (`shifted_cosine`, `logsnr_shift=-0.5`) on high-dimensional 16×16×16 FLUX latents.
+
+[R17] Su et al. **RoFormer: Enhanced Transformer with Rotary Position Embedding (RoPE).** Neurocomputing 2024 / arXiv:2104.09864.
+- Used for 2D axial Rotary Position Embeddings on the 16×16 token grid in `lightning_dit` (`src/models/common.py`, `src/models/flow.py`).
+
+[R18] Bao et al. **All are Worth Words: A ViT Backbone for Diffusion Models (U-ViT).** CVPR 2023.
+https://arxiv.org/abs/2209.12152
+- Motivation for long U-Net-style skip connections between symmetric encoder and decoder Transformer blocks in `lightning_dit` (`use_long_skip=true`).
+
+[R19] Yao, Yang & Wang. **Reconstruction vs. Generation: Taming Optimization Dilemma in Latent Diffusion Models (LightningDiT).** CVPR 2025.
+https://arxiv.org/abs/2501.01423
+- Architectural recipe combining RMSNorm, QK-Norm, SwiGLU, 2D RoPE, and adaLN-Zero in `lightning_dit` (`src/models/flow.py`). Trained purely from random initialization on FFHQ-128 without external VA-VAE distillation or CFG.
+
+[R20] Dehghani et al. **Scaling Vision Transformers to 22 Billion Parameters (QK-Norm).** ICML 2023 (https://arxiv.org/abs/2302.05442); Shazeer. **GLU Variants Improve Transformer (SwiGLU).** arXiv:2002.05202.
+- Stabilizing attention logits and improving FFN expressivity in `edm_unet`, `global_style` VAE, and `lightning_dit`.
+
+[R21] Hairer, Nørsett & Wanner. **Solving Ordinary Differential Equations I: Nonstiff Problems.** Springer.
+- Classical variable-step Adams-Bashforth multistep ODE integration (`ab2`, `ab3`) used for 50-NFE rectified-flow integration (`src/sampling.py`).
+
 ## TriFace implementation choices
 Widths, VAE geometry and beta, update budgets, 1,000-step learning-rate warmup, EMA warmup, cache design, and the internal-validation split are TriFace design choices. [Research notes](docs/RESEARCH_NOTES.md) distinguish the baseline settings from the selected submission presets. The submitted report gives the measured FID and its evaluation conditions.

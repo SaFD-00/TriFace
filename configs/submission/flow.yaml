@@ -1,9 +1,40 @@
 extends: ../flow.yaml
-seed: 20261201
-run_name: final_q4
+seed: 20261216
+run_name: final
 precision: bf16
 device: cuda:0
+ae:
+  use_slicing: false
+model:
+  arch: lightning_dit
+  dim: 480
+  depth: 11
+  heads: 8
+  patch_size: 1
+  mlp_ratio: 4
+  use_long_skip: true
+  dropout: 0.0
+flow:
+  time_distribution: logit_normal
+  logit_mean: -0.5
+  logit_std: 1.0
 training:
-  steps: 400000
+  steps: 150000
+  micro_batch: 256
+  accumulation: 1
+  lr: 0.0003
+  weight_decay: 0.0
+  warmup_steps: 1000
+  lr_schedule: cosine
+  min_lr_ratio: 0.05
+  ema_decay: 0.9997
+  compile: true
+  cudnn_benchmark: true
+  save_every: 10000
+  keep_every: 50000
+  validate_every: 10000
 sampling:
+  sampler: ab2
+  steps: 50
   spacing: quadratic_noise
+  batch_size: 256

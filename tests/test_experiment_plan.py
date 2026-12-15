@@ -312,6 +312,6 @@ def test_improvement_suites_change_one_factor(family, factor, values, parameters
         assert cfg['data']['validation_count'] == 2000 and cfg['training']['steps'] == 20000
         cfg[section].pop(key)
         assert cfg == resolved[0][0]
-    control = load_config(ROOT / f'configs/submission/{family}.yaml')
+    control = load_config(ROOT / f'configs/experiments/historical/spatial8_{family}.yaml')
     assert control[section][key] == values[0]
     assert control['sampling']['spacing'] == resolved[0][0]['sampling']['spacing']

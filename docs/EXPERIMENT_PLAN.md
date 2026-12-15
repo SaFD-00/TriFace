@@ -42,9 +42,16 @@ For the final recipes, use each model's full-60k preset and carry over the selec
 
 Evaluate exactly 10,000 generated PNGs per model with standard Inception-v3 in clean-fid clean mode against the verified FFHQ test statistics for IDs 60000–69999. Package the exact evaluated image sets and their receipts from the selected release. [Submission workflow](../submissions/README.md)
 
-## Paired development results for the three training settings
+## Final architecture, schedule, and 50-NFE solver selection
 
-The `tri_*.yaml` suites used 58,000 fitting images and a 2,000-image internal reference drawn from the first 60,000 FFHQ IDs. Each row used 20,000 updates with training seed 20261213. Each FID column used 2,000 generated images. We selected the lowest mean within a family among candidates that improved on its control for both generation seeds. Means and differences use unrounded FID values.
+The canonical submission presets (`configs/submission/{vae,diffusion,flow}.yaml`) were selected through controlled 58k/2k development comparisons recorded in `docs/validation/development_comparisons.json` (seed `514159`, 2,000 generated images, clean-fid):
+- **VAE (15k updates, 1 NFE)**: `global_style` 1D `z=64, β=0.01` (`45.50M`) achieved dev FID `142.16` (vs `z=64, β=0.02`: `144.34`; `β=0.005`: `147.39`; `z=80, β=0.01`: `151.11`; decoder dropout `0.05`: `189.80`).
+- **Flow (20k updates + 50-NFE ODE sweep)**: `LightningDiT` `patch=1, dim=480, depth=11` with U-ViT long skips and `logit_mean=-0.5` (`48.85M`) achieved `36.39` under Heun-25 (`no-skip`: `39.10`, `mu=0.0`: `39.56`), and `ab2` 50 steps `quadratic_noise` improved it further to `35.24`.
+- **Diffusion (20k updates + 50-NFE sweep)**: `edm_unet` `blocks=3 [176, 320, 416]` (`77.56M`) with `shifted_cosine (logsnr_shift=-0.5)`, unweighted ε-MSE, `lr=4e-4`, `dropout=0.05` achieved `54.63` under `dpmpp2m` 50 steps `linspace` (`dpmpp2m` beat `ddim power_ddim_085` by 3.84 FID and `ddim leading` by 6.96 FID; `p2` and `soft_min_snr` degraded FID by 11–15 points).
+
+## Earlier exploratory baseline trials (historical record)
+
+Earlier first-round single-factor suites (`configs/experiments/tri_*.yaml`, historical presets archived in `configs/experiments/historical/`) tested incremental adjustments on top of the initial `spatial8` baseline (32×8×8 VAE, 64.11M U-Net, `patch=2` DiT). The `tri_*.yaml` suites used 58,000 fitting images and a 2,000-image internal reference drawn from the first 60,000 FFHQ IDs. Each row used 20,000 updates with training seed 20261213. Each FID column used 2,000 generated images. We selected the lowest mean within a family among candidates that improved on its control for both generation seeds. Means and differences use unrounded FID values.
 
 | Trial | Factor | Value | 514159 | 614159 | Mean | Mean change | Selection |
 |---|---|---|---:|---:|---:|---:|---|

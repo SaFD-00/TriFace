@@ -11,16 +11,27 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIGS = ROOT / "configs"
 
 
-def test_submission_spatial_8_vae_preserves_shape_and_call_budget():
+def test_historical_spatial_8_vae_preserves_shape_and_call_budget():
     import torch
 
-    cfg = load_config(CONFIGS / 'submission/vae.yaml', stage='final_preflight')
+    cfg = load_config(CONFIGS / 'experiments/historical/spatial8_vae.yaml', stage='final_preflight')
     assert validate_config(cfg, 'final_preflight') == {'parameters': 46_901_840, 'nfe': 1}
     with torch.device('meta'):
         model = build_model(cfg)
         reconstruction, mu, logvar = model(torch.empty(2, 16, 16, 16))
     assert reconstruction.shape == (2, 16, 16, 16)
     assert mu.shape == logvar.shape == (2, 32, 8, 8)
+
+
+def test_canonical_submission_presets_respect_caps_and_call_budgets():
+    expected = {
+        'vae': {'parameters': 45_495_688, 'nfe': 1},
+        'diffusion': {'parameters': 77_555_252, 'nfe': 50},
+        'flow': {'parameters': 48_845_016, 'nfe': 50},
+    }
+    for family, want in expected.items():
+        cfg = load_config(CONFIGS / f'submission/{family}.yaml', stage='final_preflight')
+        assert validate_config(cfg, 'final_preflight') == want
 
 
 def config(name, *, stage=None, overrides=()):

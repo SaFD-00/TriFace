@@ -18,14 +18,27 @@ _RESUME_TRAINING_KEYS=('lr','betas','weight_decay','warmup_steps','lr_schedule',
 _COMPLETION_ERROR = ('Inconsistent run completion: retain the existing artifacts and explicitly repair '
                      'from a trusted last.pt or use a new run_name')
 
-def lr_at(update,options):
-    warm=options['warmup_steps']
-    if warm and update<=warm:return options['lr']*update/warm
-    if options['lr_schedule']=='constant':return options['lr']
-    if options['lr_schedule']!='cosine':raise ValueError('Invalid LR schedule')
-    p=min(1.,max(0.,(update-warm)/max(1,options['steps']-warm)))
-    ratio=options['min_lr_ratio']+(1-options['min_lr_ratio'])*(1+math.cos(math.pi*p))/2
-    return options['lr']*ratio
+def lr_at(update, options):
+    warm = options['warmup_steps']
+    if warm and update <= warm:
+        return options['lr'] * update / warm
+    sched = options['lr_schedule']
+    if sched == 'constant':
+        return options['lr']
+    if sched == 'wsd':
+        # Warmup-Stable-Decay: constant until final 20% of training, then cosine decay to min_lr_ratio.
+        steps = options['steps']
+        decay_start = max(warm, int(steps * 0.8))
+        if update <= decay_start:
+            return options['lr']
+        p = min(1.0, max(0.0, (update - decay_start) / max(1, steps - decay_start)))
+        ratio = options['min_lr_ratio'] + (1.0 - options['min_lr_ratio']) * (1.0 + math.cos(math.pi * p)) / 2.0
+        return options['lr'] * ratio
+    if sched != 'cosine':
+        raise ValueError('Invalid LR schedule')
+    p = min(1.0, max(0.0, (update - warm) / max(1, options['steps'] - warm)))
+    ratio = options['min_lr_ratio'] + (1.0 - options['min_lr_ratio']) * (1.0 + math.cos(math.pi * p)) / 2.0
+    return options['lr'] * ratio
 
 @torch.no_grad()
 def validate(model,cache,objective,cfg,device,dtype):
@@ -185,8 +198,8 @@ def _train(cfg,resume,ckdir,logdir,timing):
         saved_horizon = saved['config']['training']['steps']
         if lexists(final_path) or lexists(summary_path) or saved['step'] == saved_horizon:
             return _verified_final(cfg,saved,last_digest,final_path,summary_path,run_record)
-        if optcfg['lr_schedule']=='cosine' and saved_horizon!=optcfg['steps']:
-            raise ValueError('Changing cosine horizon on resume changes the LR history; use the original horizon')
+        if optcfg['lr_schedule'] in ('cosine', 'wsd') and saved_horizon != optcfg['steps']:
+            raise ValueError('Changing cosine/wsd horizon on resume changes the LR history; use the original horizon')
         if optcfg['steps']<=saved['step']:
             raise ValueError('Interrupted resume requires a training horizon after the checkpoint step')
 
@@ -207,11 +220,17 @@ def _train(cfg,resume,ckdir,logdir,timing):
                 raise ValueError(f'Resume mismatch: {key}')
         segment.update(resume_from_step=saved['step'],resume_from_sha256=last_digest)
     seed_all(cfg['seed'],device)
-    if device.type=='cuda':torch.cuda.reset_peak_memory_stats(device)
+    if device.type=='cuda':
+        torch.cuda.reset_peak_memory_stats(device)
+        if optcfg.get('cudnn_benchmark', False):
+            torch.backends.cudnn.benchmark = True
     torch.set_float32_matmul_precision('high')
     model=build_model(cfg).to(device).train();nparams=sum(p.numel() for p in model.parameters())
     objective=Objective(cfg,device)
-    optimizer=torch.optim.AdamW(model.parameters(),lr=optcfg['lr'],betas=tuple(optcfg['betas']),weight_decay=optcfg['weight_decay'])
+    adam_kwargs={'lr':optcfg['lr'],'betas':tuple(optcfg['betas']),'weight_decay':optcfg['weight_decay']}
+    if device.type=='cuda':
+        adam_kwargs['fused']=True
+    optimizer=torch.optim.AdamW(model.parameters(),**adam_kwargs)
     scaler=torch.amp.GradScaler('cuda',enabled=(device.type=='cuda' and dtype==torch.float16))
     ema=EMA(model,optcfg['ema_decay'],optcfg['ema_warmup'])
     data_rng=torch.Generator(device='cpu').manual_seed(cfg['seed']+19)
@@ -239,6 +258,7 @@ def _train(cfg,resume,ckdir,logdir,timing):
                'effective_batch':optcfg['micro_batch']*optcfg['accumulation'],
                **provenance,'run_id':run_id,'segments':segments,'precision_used':segment['precision_used']},run_record)
     writer=SummaryWriter(str(logdir/'tensorboard'),purge_step=step+1 if resume is not None else None)
+    train_model = torch.compile(model) if (device.type=='cuda' and optcfg.get('compile', False)) else model
     start=time.monotonic()
     def payload(inference=False):
         peak=max(previous_peak,torch.cuda.max_memory_allocated(device)) if device.type=='cuda' else None
@@ -273,7 +293,7 @@ def _train(cfg,resume,ckdir,logdir,timing):
             optimizer.zero_grad(set_to_none=True);logs={}
             for _ in range(optcfg['accumulation']):
                 x=cache.random_batch(optcfg['micro_batch'],data_rng)
-                with amp_context(device,dtype):loss,parts=objective(model,x,step+1)
+                with amp_context(device,dtype):loss,parts=objective(train_model,x,step+1)
                 if not torch.isfinite(loss):raise FloatingPointError(f'Non-finite loss at update {step+1}')
                 scaler.scale(loss/optcfg['accumulation']).backward()
                 for key,value in {'loss':loss.detach(),**parts}.items():

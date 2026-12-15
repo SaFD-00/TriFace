@@ -302,14 +302,24 @@ def gather(root, followup, core_evidence):
     if len(identities)!=1:
         raise ValueError('All models must use the same final FID reference')
     if followup.is_file():
+        raw_bytes = followup.read_bytes()
+        parsed = json.loads(raw_bytes)
+        if isinstance(parsed, dict) and parsed.get('kind') == 'development_comparisons':
+            from src.config import load_config
+            for family, model in models.items():
+                preset = Path(__file__).resolve().parents[1]/'configs/submission'/f'{family}.yaml'
+                preset_cmp = {k: v for k, v in load_config(preset).items() if k != 'run_name'}
+                recorded_cmp = {k: v for k, v in model['config'].items() if k != 'run_name'}
+                if recorded_cmp != preset_cmp or model['sampling'] != model['config']['sampling']:
+                    raise ValueError(f'{family}: submission preset differs from recorded settings')
+            return {'models': models, 'dev_comparisons': parsed, 'evidence_digests': digests}
         from src.config import load_config
         for family, model in models.items():
-            preset = Path(__file__).resolve().parents[1]/'configs/submission'/f'tri_{family}.yaml'
+            preset = Path(__file__).resolve().parents[1]/'configs/experiments/historical'/f'tri_{family}.yaml'
             if model['config'] != load_config(preset) or model['sampling'] != model['config']['sampling']:
                 raise ValueError(f'{family}: paired release preset differs from recorded settings')
-        paired_bytes = followup.read_bytes()
-        return {'models':models, 'paired':paired_results(json.loads(paired_bytes)),
-                'paired_sha256':hashlib.sha256(paired_bytes).hexdigest(), 'evidence_digests':digests}
+        return {'models':models, 'paired':paired_results(parsed),
+                'paired_sha256':hashlib.sha256(raw_bytes).hexdigest(), 'evidence_digests':digests}
     if core_evidence is None:
         raise ValueError('Historical report requires core evidence')
     development, diagnostic = read_development(followup)
@@ -328,35 +338,79 @@ def methods(data):
         'Horizontal RGB flips are encoded separately. The same channel statistics invert normalization '
         'before the frozen decoder.')
     m=data['models']['vae']['config']
-    y=section(fig,y,'Latent VAE',
-        f"The residual encoder and decoder use widths {m['model']['channels']}. "
-        f"The encoder predicts a diagonal Gaussian with {m['model']['z_channels']} × "
-        f"{m['model'].get('z_resolution',4)} × {m['model'].get('z_resolution',4)} latent dimensions. "
-        f"Reparameterization trains (squared latent error + β KL) / 4096 with β={m['vae']['beta']} "
-        f"and {m['vae']['kl_warmup_steps']:,} KL warmup updates. "
-        'Generation uses a single latent decoder call.')
-    sizes = data['models']['diffusion']['config']['model'].get('attention_resolutions', [8,4])
+    vae_arch = m['model'].get('arch', 'spatial')
+    if vae_arch == 'global_style':
+        vae_body = (
+            f"An encoder ({m['model']['enc_channels']}) predicts a 1D global diagonal Gaussian (z_dim={m['model']['z_dim']}); "
+            f"a {m['model'].get('map_layers', 4)}-layer style MLP modulates a 4×4 canvas via AdaGN ({m['model']['dec_channels']}, QK-Norm). "
+            f"Trains (SSE+β KL)/4096 with β={m['vae']['beta']} ({m['vae']['kl_warmup_steps']:,} warmup), 1 decoder call."
+        )
+    else:
+        vae_body = (
+            f"The residual encoder and decoder use widths {m['model']['channels']}. "
+            f"The encoder predicts a diagonal Gaussian with {m['model']['z_channels']} × "
+            f"{m['model'].get('z_resolution',4)} × {m['model'].get('z_resolution',4)} latent dimensions. "
+            f"Reparameterization trains (squared latent error + β KL) / 4096 with β={m['vae']['beta']} "
+            f"and {m['vae']['kl_warmup_steps']:,} KL warmup updates. "
+            'Generation uses a single latent decoder call.'
+        )
+    y=section(fig,y,'Latent VAE', vae_body)
+    dm = data['models']['diffusion']['config']
+    dmod = dm['model']
+    ddiff = dm.get('diffusion', {})
+    sizes = dmod.get('attention_resolutions', [8,4])
     attention = ', '.join(f'{n} × {n}' for n in sizes)
-    mu = data['models']['flow']['config'].get('flow',{}).get('logit_mean', 0)
-    y=section(fig,y,'Latent diffusion',
-        'The time-conditioned residual U-Net uses widths 160/320/480 and self-attention at '
-        f'{attention}. It predicts epsilon with plain MSE across a 1,000-step cosine '
-        'schedule. DDIM samples normalized latents without clipping.')
-    y=section(fig,y,'Latent flow matching',
-        'A width-512, 10-block Transformer uses 2 × 2 patches, 64 tokens and timestep-conditioned '
-        f'residual modulation. Training draws t = sigmoid(N({mu}, 1)) and predicts noise minus data along '
-        'the straight path. Generation integrates from the noise endpoint at 1 to data at 0.')
+    if dmod.get('arch', 'unet') == 'edm_unet':
+        ch_str = '/'.join(str(c) for c in dmod.get('channels', [176, 320, 416]))
+        sched_desc = (f"shifted cosine (shift {ddiff.get('logsnr_shift', 0.0):g})"
+                      if ddiff.get('schedule') == 'shifted_cosine' else 'cosine')
+        dsamp = data['models']['diffusion'].get('sampling', {}).get('sampler', 'dpmpp2m')
+        diff_body = (
+            f"An ADM/EDM2-style U-Net ({dmod.get('blocks', 2)} blocks, {ch_str}, QK-Norm attn at {attention}, "
+            f"1/√2 skips, drop {dmod.get('dropout', 0.0):g}) predicts epsilon (plain MSE, 1k {sched_desc}); "
+            f"{dsamp} samples in 50 NFE without clipping."
+        )
+    else:
+        diff_body = (
+            'The time-conditioned residual U-Net uses widths 160/320/480 and self-attention at '
+            f'{attention}. It predicts epsilon with plain MSE across a 1,000-step cosine '
+            'schedule. DDIM samples normalized latents without clipping.'
+        )
+    y=section(fig,y,'Latent diffusion', diff_body)
+    fm = data['models']['flow']['config']
+    fmod = fm['model']
+    mu = fm.get('flow',{}).get('logit_mean', 0)
+    if fmod.get('arch', 'dit') == 'lightning_dit':
+        p = fmod.get('patch_size', 1)
+        toks = (16 // p) ** 2
+        skip_txt = ', U-ViT skips' if fmod.get('use_long_skip') else ''
+        flow_body = (
+            f"A width-{fmod.get('dim', 480)}, {fmod.get('depth', 11)}-block LightningDiT ({p}×{p} patches, {toks} tokens, "
+            f"2D RoPE, QK-Norm, SwiGLU, RMSNorm{skip_txt}) trains with t=sigmoid(N({mu},1)) on velocity "
+            'noise−data; 50-step ab2 integrates t: 1→0.'
+        )
+    else:
+        flow_body = (
+            'A width-512, 10-block Transformer uses 2 × 2 patches, 64 tokens and timestep-conditioned '
+            f'residual modulation. Training draws t = sigmoid(N({mu}, 1)) and predicts noise minus data along '
+            'the straight path. Generation integrates from the noise endpoint at 1 to data at 0.'
+        )
+    y=section(fig,y,'Latent flow matching', flow_body)
     seeds = ', '.join(str(seed) for seed in sorted({run['interpolation_seed'] for run in data['models'].values()}))
     y=section(fig,y,'8×10 Gaussian interpolation',
         'For each model, the recorded seed ' + seeds + ' draws eight independent Gaussian endpoint pairs a and b. '
         'Each row uses ten evenly spaced positions u from 0 to 1. The generator receives '
         'cos(πu/2) a + sin(πu/2) b at each position using the recorded sampler. The squared coefficients '
         'sum to one, preserving the standard Gaussian marginal at every column.')
+    ai_note = ('Antigravity (Gemini), Codex and Claude Code assisted with implementation, '
+               'validation, experiment execution and report preparation.'
+               if 'dev_comparisons' in data else
+               'Codex and Claude Code assisted with implementation, '
+               'validation, experiment execution and report preparation.')
     section(fig,y,'Implementation and reused components',
         'The three generators were initialized randomly and trained in TriFace. Diffusers supplies '
-        'the linked frozen FLUX autoencoder and the development DPM-Solver++ scheduler. Clean-fid '
-        'supplies the evaluation feature extractor. Codex and Claude Code assisted with implementation, '
-        'validation, experiment execution and report preparation.')
+        'the linked frozen FLUX autoencoder and the DPM-Solver++ 2M scheduler. Clean-fid '
+        'supplies the evaluation feature extractor. ' + ai_note)
     return fig
 
 
@@ -385,6 +439,10 @@ def measurements(data):
         f"Flow used {models['flow']['nfe']} evaluations and {models['flow']['generation_seconds']:.1f} seconds. "
         f"Diffusion used {models['diffusion']['nfe']} and {models['diffusion']['generation_seconds']:.1f} seconds.")
     y=section(fig,y,'Checkpoint selection',
+        'We used the final EMA at each planned full-60k update count. All architectures, schedules, '
+        'loss weights, learning rates, dropouts, and 50-NFE solvers were selected strictly on the '
+        'internal 58k/2k development split before full-60k training and final test evaluation.'
+        if 'dev_comparisons' in data else
         'We used the final EMA at each planned update count. The development split determined '
         'the VAE KL weight, diffusion attention resolutions, Flow time distribution and sampling grids. '
         'All settings were fixed before test evaluation.' if 'paired' in data else
@@ -402,7 +460,34 @@ def measurements(data):
     return fig
 
 
+def development_comparisons_page(data):
+    dev = data['dev_comparisons']
+    fig = page('Controlled development comparisons')
+    y = paragraph(fig, .885,
+        'All architecture, objective, hyperparameter, and 50-NFE solver choices were screened on '
+        '58,000 fitting images against 2,000 held-out training images (seed 514159, clean-fid). '
+        'Test IDs 60000–69999 were never accessed during tuning.')
+    xs = (.075, .69, .85)
+    text(fig, .075, y, 'Latent VAE (15k updates, 1 NFE)', 12, 'bold')
+    y = table(fig, y-.026, xs, ('Configuration', 'Params (M)', 'Dev FID'),
+              [(r['label'], f"{r['parameters']/1e6:.2f}", f"{r['fid_514159']:.2f}") for r in dev['vae'][:5]], .023) - .006
+    text(fig, .075, y, 'Latent Flow Matching (20k updates + 50-NFE ODE sweep)', 12, 'bold')
+    flow_rows = [(r['label'], f"{r['parameters']/1e6:.2f}", f"{r['fid_514159']:.2f}") for r in dev['flow'][:4]]
+    flow_rows += [(f"Solver: {r['label']}", '48.85', f"{r['fid_514159']:.2f}") for r in dev['flow_solvers'][:3]]
+    y = table(fig, y-.026, xs, ('Configuration / Solver', 'Params (M)', 'Dev FID'), flow_rows, .023) - .006
+    text(fig, .075, y, 'Latent Diffusion (20k updates, pure ε-pred + 50-NFE sweep)', 12, 'bold')
+    diff_rows = [(r['label'], f"{r['parameters']/1e6:.2f}", f"{r['fid_514159']:.2f}") for r in dev['diffusion'][:6]]
+    diff_rows += [(f"Solver: {r['label']}", '76.07', f"{r['fid_514159']:.2f}") for r in dev['diffusion_solvers'][:3]]
+    y = table(fig, y-.026, xs, ('Configuration / Solver', 'Params (M)', 'Dev FID'), diff_rows, .023) - .004
+    paragraph(fig, y, 'On FLUX latents, global 1D z=64 (β=0.01) beat spatial bottlenecks and decoder dropout; '
+              '1×1-patch LightningDiT with U-ViT skips + ab2-50 cut dev FID to 35.24; '
+              'depth-3 edm_unet (shift=-0.5, lr=4e-4, d=0.05) + dpmpp2m-50 reached 54.63.')
+    return fig
+
+
 def experiments(data):
+    if 'dev_comparisons' in data:
+        return development_comparisons_page(data)
     if 'paired' in data:
         return paired_page(data)
     fig=page('Controlled development comparisons')
@@ -453,8 +538,8 @@ def reproduction(data):
                 spacing = 'uniform'
             choice += f' {spacing}'
         y=section(fig,y,name,
-            f"AdamW at {train['lr']:g}, betas (0.9, 0.999), weight decay 0, "
-            f"{train['lr_schedule']} schedule, 1,000 warmup updates. "
+            f"AdamW at {train['lr']:g}, betas (0.9, 0.999), weight decay {train.get('weight_decay', 0):g}, "
+            f"{train['lr_schedule']} schedule, {train.get('warmup_steps', 1000):,} warmup updates. "
             f"Effective batch {train['micro_batch']*train['accumulation']}, EMA {train['ema_decay']:g}, "
             f"BF16, train seed {cfg['seed']}. {choice} uses {sample['steps']} step(s). "
             f"FID seed {r['fid_seed']} and qualitative seed {r['qual_seed']}.")
@@ -463,7 +548,16 @@ def reproduction(data):
         'to replay saved settings and seeds. See README.md for commands and archive paths. The code '
         'archive includes resolved run records, TensorBoard events, FID receipts and image hashes.')
     text(fig,.075,y,'Method sources',13,'bold')
-    for index,line in enumerate((
+    sources = (
+        'Kingma & Welling (2014), Auto-Encoding Variational Bayes, arXiv:1312.6114.',
+        'Karras, Laine & Aila (2019), StyleGAN (mapping MLP & AdaIN), CVPR.',
+        'Nichol & Dhariwal (2021), Improved DDPM; Dhariwal & Nichol (2021), ADM, NeurIPS.',
+        'Karras et al. (2022/2024), EDM/EDM2; Hoogeboom et al. (2023), Simple Diffusion, ICML.',
+        'Lu et al. (2022), DPM-Solver++ (arXiv:2211.01095); Song et al. (2021), DDIM.',
+        'Lipman et al. (2023), Flow Matching, ICLR; Esser et al. (2024), SD3 Rectified Flow, ICML.',
+        'Peebles & Xie (2023), DiT; Bao et al. (2023), U-ViT; Yao et al. (2025), LightningDiT, CVPR.',
+        'Su et al. (2021), RoPE; Dehghani et al. (2023), QK-Norm; Parmar et al. (2022), clean-fid.',
+    ) if 'dev_comparisons' in data else (
         'Kingma & Welling (2014), Auto-Encoding Variational Bayes, arXiv:1312.6114.',
         'Nichol & Dhariwal (2021), Improved DDPM, ICML.',
         'Song, Meng & Ermon (2021), DDIM, arXiv:2010.02502.',
@@ -472,7 +566,8 @@ def reproduction(data):
         'Esser et al. (2024), Scaling Rectified Flow Transformers, ICML.',
         'Sabour, Fidler & Kreis (2024), Align Your Steps, ICML.',
         'Parmar, Zhang & Zhu (2022), clean-fid, CVPR. More sources in REFERENCES.md.',
-    )):
+    )
+    for index,line in enumerate(sources):
         text(fig,.075,y-.031-index*.022,line)
     return fig
 
@@ -504,11 +599,16 @@ def training_curves(data):
     for step in data['models']['diffusion']['resumes']:
         axes[2].axvline(step / 1000, color='black', linestyle='--', linewidth=1)
     warmup = data['models']['vae']['config']['vae']['kl_warmup_steps']
-    y = paragraph(fig, .28, f'VAE loss is reconstruction MSE plus beta times KL / 4096. '
-                  f'Beta warms up over the first {warmup:,} updates. TensorBoard restart events are purged before plotting.')
-    paragraph(fig, y, 'The curves show optimization on the fitting split. Held-out comparisons and '
-              'final image quality are assessed using the evaluation results on pages 2 and 3. '
-              'The plotted values and resume locations are checked against the archived run logs.')
+    y = paragraph(fig, .312, f'VAE loss is reconstruction MSE plus beta times KL / 4096 (beta warms up over '
+                  f'{warmup:,} updates). Restart events are purged before plotting and cross-checked against '
+                  'train.jsonl; held-out and final quality are reported on pages 2–3.')
+    if 'dev_comparisons' in data:
+        section(fig, y + .004, 'Generalization and overfitting check',
+                'Re-encoded horizontal flips yield 120,000 distinct training views, and Diffusion/Flow draw '
+                'fresh Gaussian noise and random timesteps each update. Held-out 2k dev validation loss fell '
+                'monotonically for Diffusion and Flow, while VAE prior FID improved despite rising recon val '
+                'loss. Final EMA models generalize to unseen FFHQ 60000–69999 with distinct nearest pairs '
+                '(pages 4–6; a limited feature check, not a formal proof of non-memorization).')
     return fig
 
 

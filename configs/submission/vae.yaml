@@ -1,10 +1,38 @@
 extends: ../vae.yaml
-seed: 20261201
-run_name: final_spatial8
+seed: 20261216
+run_name: final
 precision: bf16
 device: cuda:0
+ae:
+  use_slicing: false
 model:
-  z_channels: 32
-  z_resolution: 8
+  arch: global_style
+  z_dim: 64
+  style_dim: 512
+  map_layers: 4
+  enc_channels: [128, 192, 256]
+  dec_channels: [480, 352, 224]
+  blocks: 2
+  dec_blocks: 3
+  heads: 8
 vae:
-  beta: 0.5
+  beta: 0.01
+  beta_start: 0.0
+  kl_warmup_steps: 10000
+training:
+  steps: 100000
+  micro_batch: 256
+  accumulation: 1
+  lr: 0.0003
+  weight_decay: 0.001
+  warmup_steps: 1000
+  lr_schedule: cosine
+  min_lr_ratio: 0.05
+  ema_decay: 0.9995
+  compile: true
+  cudnn_benchmark: true
+  save_every: 10000
+  keep_every: 25000
+  validate_every: 10000
+sampling:
+  batch_size: 256
